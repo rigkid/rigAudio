@@ -1,0 +1,19 @@
+{
+  "name": "rigAudio",
+  "url": "https://github.com/rigkid/rigAudio.git",
+  "ref": "main",
+  "version": "0.1.0",
+  "author": "Rigkid",
+  "license": "MIT Rigkid Contributors",
+  "description": "Audio input capture + analysis (miniaudio). Publishes level / bass / mid / treble to the node AudioBus so mod.audio nodes can modulate anything.",
+  "dependencies": [
+    {
+      "name": "rigNodeComponent",
+      "url": "https://github.com/rigkid/rigNodeComponent.git",
+      "ref": "main"
+    }
+  ],
+  "include_paths": [
+    "src"
+  ]
+}

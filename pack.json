@@ -5,11 +5,16 @@
   "version": "0.1.0",
   "author": "Rigkid",
   "license": "MIT Rigkid Contributors",
-  "description": "Audio input capture + analysis (miniaudio). Publishes level / bass / mid / treble to the node AudioBus so mod.audio nodes can modulate anything.",
+  "description": "Audio in and out (miniaudio). Capture analysis publishes level / bass / mid / treble to the node AudioBus; a playback Mixer renders ISynth sources, AudioFile sample voices, and ISendFx send effects; a polled BeatClock follows CMusicTransport.",
   "dependencies": [
     {
       "name": "rigNodeComponent",
       "url": "https://github.com/rigkid/rigNodeComponent.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigComponent",
+      "url": "https://github.com/rigkid/rigComponent.git",
       "ref": "main"
     }
   ],

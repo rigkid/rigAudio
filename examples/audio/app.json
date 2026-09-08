@@ -1,0 +1,29 @@
+{
+  "name": "audio",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "rigAudio hero - live level / bass / mid / treble / peak meters.",
+  "window": { "width": 800, "height": 600, "title": "rigAudio - audio" },
+  "dependencies": [
+    {
+      "name": "rigComponent",
+      "url": "https://github.com/rigkid/rigComponent.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigSystems",
+      "url": "https://github.com/rigkid/rigSystems.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigNodeComponent",
+      "url": "https://github.com/rigkid/rigNodeComponent.git",
+      "ref": "main"
+    },
+    {
+      "name": "rigAudio",
+      "url": "https://github.com/rigkid/rigAudio.git",
+      "ref": "main"
+    }
+  ]
+}

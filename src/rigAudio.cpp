@@ -236,8 +236,16 @@ bool rigAudio::init() {
 void rigAudio::setup() {
 	if (auto* engine = getEngine()) {
 		if (auto* settings = engine->getSettingsManager()) {
-			settings->registerPreferences("rigAudio.capture", "Audio", &m_prefs,
-										  [this] { applyPrefs(); });
+			settings->registerPreferences(
+				"rigAudio.capture", "Capture", &m_prefs, [this] { applyPrefs(); }, "Audio");
+			settings->registerPreferences(
+				"rigAudio.playback", "Playback", &m_playbackPrefs,
+				[this] {
+					m_mixer.setAntialias(m_playbackPrefs.antialias);
+					m_mixer.setDeviceConfig(m_playbackPrefs.sampleRateHz(),
+											m_playbackPrefs.bufferFrames());
+				},
+				"Audio");
 		}
 	}
 	if (!startDevice()) {
@@ -457,9 +465,8 @@ bool rigAudio::startCvDevice() {
 	m_cvDeviceName = m_cap->cvDevice.capture.name;
 	m_cvRunning = true;
 	m_activeCvDevice = sel;
-	log("CV capture '" + m_cvDeviceName + "' " +
-		std::to_string(m_cap->cvDevice.capture.channels) + " ch at " +
-		std::to_string(m_cap->cvDevice.sampleRate) +
+	log("CV capture '" + m_cvDeviceName + "' " + std::to_string(m_cap->cvDevice.capture.channels) +
+		" ch at " + std::to_string(m_cap->cvDevice.sampleRate) +
 		" Hz (disable DC-blocking filters on CV inputs)");
 	return true;
 }
@@ -498,12 +505,15 @@ void rigAudio::update(float deltaTime) {
 			frames = m_cap->frames;
 			m_cap->frames = 0;
 		}
+		// Analysis-only input gain (recordings stay raw): lifts quiet mics above
+		// the auto-gain noise floor below, which would otherwise pin them near 0.
+		const float g = std::clamp(m_prefs.gain, 0.1f, 100.f);
 		if (frames > 0) {
 			const float n = static_cast<float>(frames);
-			const float rms = std::sqrt(static_cast<float>(sumTotal) / n);
-			const float rmsBass = std::sqrt(static_cast<float>(sumBass) / n);
-			const float rmsMid = std::sqrt(static_cast<float>(sumMid) / n);
-			const float rmsTreble = std::sqrt(static_cast<float>(sumTreble) / n);
+			const float rms = std::sqrt(static_cast<float>(sumTotal) / n) * g;
+			const float rmsBass = std::sqrt(static_cast<float>(sumBass) / n) * g;
+			const float rmsMid = std::sqrt(static_cast<float>(sumMid) / n) * g;
+			const float rmsTreble = std::sqrt(static_cast<float>(sumTreble) / n) * g;
 
 			// Auto-gain: reference decays over ~6 s toward a noise floor and jumps to
 			// the loudest recent RMS, so both quiet and loud material span 0..1.
@@ -517,7 +527,7 @@ void rigAudio::update(float deltaTime) {
 			m_pubBass = norm(rmsBass);
 			m_pubMid = norm(rmsMid);
 			m_pubTreble = norm(rmsTreble);
-			m_pubPeak = norm(static_cast<float>(peak));
+			m_pubPeak = norm(static_cast<float>(peak) * g);
 		}
 		// frames == 0 (UI outpacing the audio callback): keep the last published values.
 		bus.active = true;
@@ -547,7 +557,7 @@ void rigAudio::update(float deltaTime) {
 		m_refFft = std::max(m_refFft * std::exp(-dt / 4.f), 0.01f);
 		m_refFft = std::max(m_refFft, peakFft);
 		const float invFft = 1.f / m_refFft;
-		const float waveGain = 1.f / std::max(m_refLevel, 0.04f);
+		const float waveGain = g / std::max(m_refLevel, 0.04f);
 		for (int ch = 0; ch < 2; ++ch) {
 			for (int i = 0; i < rig::node::AudioSpectrum::kWave; ++i) {
 				const int src = i * kFftN / rig::node::AudioSpectrum::kWave;
@@ -585,8 +595,7 @@ void rigAudio::update(float deltaTime) {
 		if (frames > 0) {
 			const double inv = 1.0 / static_cast<double>(frames);
 			for (int c = 0; c < channels; ++c) {
-				m_cvLast[c] =
-					std::clamp(static_cast<float>(sums[c] * inv), -1.f, 1.f);
+				m_cvLast[c] = std::clamp(static_cast<float>(sums[c] * inv), -1.f, 1.f);
 			}
 		}
 		cv.active = true;
@@ -688,7 +697,8 @@ bool rigAudio::startRecord(const std::string& path) {
 	if (ch <= 0 || rate <= 0) {
 		return false;
 	}
-	if (!m_wav.open(path, ch, rate)) {
+	const auto format = static_cast<audio::WavFormat>(std::clamp(m_prefs.recordFormat, 0, 2));
+	if (!m_wav.open(path, ch, rate, format)) {
 		return false;
 	}
 	constexpr int kRingSeconds = 16;
@@ -703,6 +713,7 @@ bool rigAudio::startRecord(const std::string& path) {
 	m_cap->recRate = rate;
 	m_cap->recOverflow = false;
 	m_cap->recording = true;
+	m_recordChunk.clear();
 	return true;
 }
 
@@ -723,8 +734,7 @@ float rigAudio::recordSeconds() const {
 		std::lock_guard<std::mutex> lock(m_cap->mtx);
 		pending = static_cast<size_t>(m_cap->recCount);
 	}
-	const auto frames =
-		m_wav.frames() + pending / static_cast<size_t>(m_wav.channels());
+	const auto frames = m_wav.frames() + pending / static_cast<size_t>(m_wav.channels());
 	return static_cast<float>(frames) / static_cast<float>(m_wav.sampleRate());
 }
 
@@ -761,6 +771,14 @@ void rigAudio::drainRecord() {
 	if (!chunk.empty() && !m_wav.write(chunk.data(), chunk.size()) && m_wav.isOpen()) {
 		spdlog::warn("rigAudio: record write failed ({})", m_wav.path());
 	}
+	if (!chunk.empty()) {
+		m_recordChunk.insert(m_recordChunk.end(), chunk.begin(), chunk.end());
+	}
+}
+
+void rigAudio::takeRecordChunk(std::vector<float>& out) {
+	out.swap(m_recordChunk);
+	m_recordChunk.clear();
 }
 
 bool rigAudio::takeRecord(std::string& path, int& channels, int& sampleRate) {
@@ -780,10 +798,60 @@ bool rigAudio::takeRecord(std::string& path, int& channels, int& sampleRate) {
 	return frames > 0 && !path.empty();
 }
 
+void rigAudio::setTestTone(bool on) {
+	if (on == (m_testTone != nullptr)) {
+		return;
+	}
+	if (on) {
+		m_testStartedMixer = !m_mixer.running();
+		if (m_testStartedMixer && !m_mixer.start()) {
+			warning("test tone unavailable - no playback device");
+			m_testStartedMixer = false;
+			return;
+		}
+		auto tone = std::make_shared<audio::TestToneSynth>();
+		tone->freq = m_testFreq;
+		tone->level = m_testLevel;
+		tone->channel = m_testChannel;
+		m_testTone = tone;
+		m_mixer.addSynth(m_testTone);
+	} else {
+		m_mixer.removeSynth(m_testTone);
+		m_testTone.reset();
+		if (m_testStartedMixer) {
+			m_mixer.stop();
+			m_testStartedMixer = false;
+		}
+	}
+}
+
+void rigAudio::setTestToneFreq(float hz) {
+	m_testFreq = std::clamp(hz, 20.f, 20000.f);
+	if (m_testTone) {
+		m_testTone->freq = m_testFreq;
+	}
+}
+
+void rigAudio::setTestToneLevel(float level01) {
+	m_testLevel = std::clamp(level01, 0.f, 1.f);
+	if (m_testTone) {
+		m_testTone->level = m_testLevel;
+	}
+}
+
+void rigAudio::setTestToneChannel(int channel) {
+	m_testChannel = std::clamp(channel, 0, 2);
+	if (m_testTone) {
+		m_testTone->channel = m_testChannel;
+	}
+}
+
 void rigAudio::cleanup() {
+	setTestTone(false);
 	if (auto* engine = getEngine()) {
 		if (auto* settings = engine->getSettingsManager()) {
 			settings->unregisterPreferences("rigAudio.capture");
+			settings->unregisterPreferences("rigAudio.playback");
 		}
 	}
 	m_mixer.stop();

@@ -21,14 +21,20 @@ add_library(${PACK_NAME} STATIC
 	src/rigAudio.h
 	src/AudioFile.cpp
 	src/AudioFile.h
+	src/AudioTags.cpp
+	src/AudioTags.h
+	src/AudioWriter.cpp
+	src/AudioWriter.h
 	src/BeatClock.cpp
 	src/BeatClock.h
 	src/CaptureSettings.h
 	src/Mixer.cpp
 	src/Mixer.h
+	src/PlaybackSettings.h
 	src/SendFx.cpp
 	src/ISendFx.h
 	src/ISynth.h
+	src/TestTone.h
 	src/MiniAudioImpl.c
 )
 target_link_libraries(${PACK_NAME} PUBLIC rigkit rigNodeComponent rigComponent)

@@ -65,6 +65,37 @@ bool AudioFile::load(const std::string& filePath) {
 	return true;
 }
 
+bool AudioFile::assign(std::vector<float> samples, int channels, int sampleRate) {
+	if (channels <= 0 || sampleRate <= 0) {
+		return false;
+	}
+	const size_t ch = static_cast<size_t>(channels);
+	if (samples.size() % ch != 0) {
+		return false;
+	}
+	m_samples = std::move(samples);
+	m_channels = channels;
+	m_sampleRate = sampleRate;
+	m_frames = static_cast<uint64_t>(m_samples.size() / ch);
+	return true;
+}
+
+bool AudioFile::append(const float* samples, uint64_t frames) {
+	if (!samples || frames == 0 || m_channels <= 0 || m_sampleRate <= 0) {
+		return false;
+	}
+	const size_t n = static_cast<size_t>(frames) * static_cast<size_t>(m_channels);
+	const size_t need = m_samples.size() + n;
+	if (need > m_samples.capacity()) {
+		const size_t chunk =
+			static_cast<size_t>(m_sampleRate) * static_cast<size_t>(m_channels) * 8;
+		m_samples.reserve(need + chunk);
+	}
+	m_samples.insert(m_samples.end(), samples, samples + n);
+	m_frames += frames;
+	return true;
+}
+
 void AudioFile::unload() {
 	m_samples.clear();
 	m_samples.shrink_to_fit();

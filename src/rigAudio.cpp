@@ -17,9 +17,11 @@
 #include "AudioBus.h"
 #include "CMusicClock.h"
 #include "CMusicTransport.h"
+#include "MusicSerializers.h"
 #include "analysis/AudioFeatures.h"
 #include "miniaudio.h"
 #include "mixer/XyScope.h"
+#include "rigProject.h"
 
 namespace rigkit {
 
@@ -57,6 +59,8 @@ struct rigAudio::Capture {
 	float ring[kCh][kRing]{};
 	uint32_t ringWrite = 0;
 	uint32_t ringCount = 0;
+	/// Total frames written into the ring (audio thread, under mtx).
+	uint64_t ringSerial = 0;
 
 	/// Opt-in record ring. Audio thread writes; update() drains (no alloc here).
 	bool recording = false;
@@ -129,6 +133,7 @@ void audioDataCallback(ma_device* dev, void* /*output*/, const void* input, ma_u
 			++cap->ringCount;
 		}
 	}
+	cap->ringSerial += frameCount;
 	if (cap->recording && !cap->recRing.empty()) {
 		const size_t n = static_cast<size_t>(frameCount) * static_cast<size_t>(channels);
 		const size_t capLeft = cap->recRing.size() - static_cast<size_t>(cap->recCount);
@@ -181,7 +186,6 @@ void cvDataCallback(ma_device* dev, void* /*output*/, const void* input, ma_uint
 
 constexpr int kFftN = 1024;
 constexpr int kFftBins = 512;
-constexpr float kPi = 3.14159265f;
 
 std::string labeledDeviceName(ma_context* ctx, ma_device_type type, const ma_device_info& basic) {
 	ma_uint32 ch = 0;
@@ -219,55 +223,6 @@ void copyRingWindow(const rigAudio::Capture& cap, float out[2][kFftN]) {
 	}
 }
 
-void fftMagnitudes(const float* x, float* mag) {
-	float re[kFftN];
-	float im[kFftN];
-	for (int i = 0; i < kFftN; ++i) {
-		const float w =
-			0.5f *
-			(1.f - std::cos(2.f * kPi * static_cast<float>(i) / static_cast<float>(kFftN - 1)));
-		re[i] = x[i] * w;
-		im[i] = 0.f;
-	}
-	for (int i = 1, j = 0; i < kFftN; ++i) {
-		int bit = kFftN >> 1;
-		for (; j & bit; bit >>= 1) {
-			j ^= bit;
-		}
-		j ^= bit;
-		if (i < j) {
-			std::swap(re[i], re[j]);
-			std::swap(im[i], im[j]);
-		}
-	}
-	for (int len = 2; len <= kFftN; len <<= 1) {
-		const float ang = -2.f * kPi / static_cast<float>(len);
-		const float wlenRe = std::cos(ang);
-		const float wlenIm = std::sin(ang);
-		for (int i = 0; i < kFftN; i += len) {
-			float wr = 1.f;
-			float wi = 0.f;
-			for (int j = 0; j < len / 2; ++j) {
-				const int u = i + j;
-				const int v = i + j + len / 2;
-				const float vr = re[v] * wr - im[v] * wi;
-				const float vi = re[v] * wi + im[v] * wr;
-				re[v] = re[u] - vr;
-				im[v] = im[u] - vi;
-				re[u] += vr;
-				im[u] += vi;
-				const float nwr = wr * wlenRe - wi * wlenIm;
-				wi = wr * wlenIm + wi * wlenRe;
-				wr = nwr;
-			}
-		}
-	}
-	const float inv = 2.f / static_cast<float>(kFftN);
-	for (int i = 0; i < kFftBins; ++i) {
-		mag[i] = std::sqrt(re[i] * re[i] + im[i] * im[i]) * inv;
-	}
-}
-
 } // namespace
 
 rigAudio::rigAudio() : IPack("rigAudio") {}
@@ -291,6 +246,12 @@ bool rigAudio::init() {
 }
 
 void rigAudio::setup() {
+	if (auto* doc = getPack<rigProject>("rigProject")) {
+		music::registerProjectSerializers(doc->serializer().registry());
+		spdlog::info("[rigAudio] filed music .rig codecs");
+	} else {
+		spdlog::warn("[rigAudio] rigProject not loaded - music .rig codecs skipped");
+	}
 	if (auto* engine = getEngine()) {
 		if (auto* settings = engine->getSettingsManager()) {
 			settings->registerPreferences(
@@ -623,6 +584,7 @@ bool rigAudio::tryStartDevice(Source src, int input) {
 		m_cap->aMid = 1.f - std::exp(-tau * 2000.f / sr);
 		m_deviceName = m_cap->device.capture.name;
 		m_running = true;
+		m_anaArmed = false;
 		m_activeSource = src;
 		m_activeInput = input;
 		m_lastError.clear();
@@ -649,6 +611,10 @@ void rigAudio::stopDevice() {
 		}
 	}
 	m_running = false;
+	m_anaArmed = false;
+	if (m_analyzer) {
+		m_analyzer->reset();
+	}
 }
 
 bool rigAudio::startCvDevice() {
@@ -797,7 +763,7 @@ void rigAudio::update(float deltaTime) {
 		}
 		float peakFft = 0.f;
 		for (int ch = 0; ch < 2; ++ch) {
-			fftMagnitudes(window[ch], mag[ch]);
+			audio::magnitudeSpectrum(window[ch], mag[ch]);
 			for (int i = 0; i < kFftBins; ++i) {
 				peakFft = std::max(peakFft, mag[ch][i]);
 			}
@@ -818,11 +784,35 @@ void rigAudio::update(float deltaTime) {
 				spec.fft[ch][i] = std::log(1.f + 8.f * n) / std::log(9.f);
 			}
 		}
+		int pending = 0;
+		float hopMono[rigAudio::Capture::kRing];
+		{
+			std::lock_guard<std::mutex> lock(m_cap->mtx);
+			const uint64_t serial = m_cap->ringSerial;
+			if (!m_anaArmed) {
+				m_anaSerial = serial;
+				m_anaArmed = true;
+			} else {
+				uint64_t behind = serial - m_anaSerial;
+				if (behind > static_cast<uint64_t>(rigAudio::Capture::kRing)) {
+					behind = static_cast<uint64_t>(rigAudio::Capture::kRing);
+				}
+				pending = static_cast<int>(behind);
+				const uint32_t start =
+					(m_cap->ringWrite + rigAudio::Capture::kRing - static_cast<uint32_t>(pending)) %
+					rigAudio::Capture::kRing;
+				for (int i = 0; i < pending; ++i) {
+					hopMono[i] = m_cap->ring[0][(start + static_cast<uint32_t>(i)) %
+												rigAudio::Capture::kRing];
+				}
+				m_anaSerial = serial;
+			}
+		}
 		if (!m_analyzer) {
 			m_analyzer = std::make_unique<audio::AudioAnalyzer>();
 		}
 		const float sr = static_cast<float>(std::max<ma_uint32>(1, m_cap->device.sampleRate));
-		const auto feat = m_analyzer->process(window[0], mag[0], sr, dt, m_pubBass, m_pubTreble);
+		const auto feat = m_analyzer->push(hopMono, pending, sr, m_pubBass, m_pubTreble);
 		bus.centroid = feat.centroid;
 		bus.spread = feat.spread;
 		bus.rolloff = feat.rolloff;
@@ -830,6 +820,15 @@ void rigAudio::update(float deltaTime) {
 		bus.flux = feat.flux;
 		bus.hue = feat.hue;
 		bus.warmth = feat.warmth;
+		bus.temperature = feat.warmth;
+		{
+			const float h = feat.hue;
+			const float energy = std::clamp(0.35f + 0.65f * m_pubLevel, 0.f, 1.f);
+			bus.colorR = (1.f + (0.15f - 1.f) * h) * energy;
+			bus.colorG = (0.40f + (0.45f - 0.40f) * h) * energy;
+			bus.colorB = (0.10f + (1.f - 0.10f) * h) * energy;
+			bus.colorA = 1.f;
+		}
 		bus.onset = feat.onset;
 		bus.pitchHz = feat.pitchHz;
 		bus.note = feat.midi;

@@ -34,10 +34,31 @@ struct XyContourSet {
 };
 
 /**
+ * @brief Center and span that map a drawing into the scope square.
+ * @details Frame size is the floor. Points past the frame grow the span so
+ * they land inside the 0.92 margin instead of clamping onto the sides.
+ */
+struct XyScopeFit {
+	float cx = 0.f;
+	float cy = 0.f;
+	float span = 1.f;
+};
+
+/**
+ * @brief Fit that keeps in-frame drawings put and scales overflow in.
+ */
+XyScopeFit xyScopeFit(float frameW, float frameH,
+					  const std::vector<std::vector<glm::vec2>>& contours);
+
+/** @brief Map a canvas-pixel point into scope units (-1..1). */
+glm::vec2 xyScopeFitPoint(glm::vec2 p, const XyScopeFit& fit, bool flipY);
+
+/**
  * @brief Loop polylines as a constant-speed stereo trace.
  * @details Each set is fitted into the same square (aspect kept, Y flipped so
- * a screen-down canvas is scope-up) and concatenated. Jumps between contours
- * stay a fraction of the pass, so the beam moves fast and the join stays dim.
+ * a screen-down canvas is scope-up) and concatenated. Jumps between contours,
+ * and the wrap from the last point back to the first, stay a fraction of the
+ * pass, so the beam moves fast and the join stays dim.
  * `traceHz` is how many times a second the whole drawing completes, blanks
  * included. A dense picture still finishes at that rate.
  *

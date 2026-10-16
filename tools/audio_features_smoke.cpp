@@ -47,21 +47,56 @@ int main() {
 	}
 
 	rigkit::audio::AudioAnalyzer an;
-	auto feat = an.process(sine.data(), mag, sr, 1.f / 60.f, 0.2f, 0.1f);
+	auto feat = an.push(sine.data(), n, sr, 0.2f, 0.1f);
 	if (feat.centroid <= 0.f || feat.warmth < 0.5f) {
 		std::printf("audio_features_smoke FAIL frame centroid=%.3f warmth=%.3f\n", feat.centroid,
 					feat.warmth);
 		return 1;
 	}
 
-	// Two loud frames then a jump should produce flux / an onset eventually.
-	float mag2[rigkit::audio::AudioAnalyzer::kFftBins]{};
-	mag2[80] = 1.f;
-	an.process(sine.data(), mag, sr, 1.f / 60.f, 0.2f, 0.1f);
-	const auto jumped = an.process(sine.data(), mag2, sr, 1.f / 60.f, 0.2f, 0.8f);
+	std::vector<float> noise(rigkit::audio::AudioAnalyzer::kHop);
+	for (int i = 0; i < rigkit::audio::AudioAnalyzer::kHop; ++i) {
+		noise[static_cast<size_t>(i)] = ((i * 17) % 100) / 50.f - 1.f;
+	}
+	const auto jumped = an.push(noise.data(), rigkit::audio::AudioAnalyzer::kHop, sr, 0.2f, 0.8f);
 	if (jumped.flux <= 0.f) {
 		std::printf("audio_features_smoke FAIL flux after jump\n");
 		return 1;
+	}
+
+	// 120 BPM thuds. After the 6 s kernel fills, each half-second advances one beat.
+	{
+		rigkit::audio::AudioAnalyzer beats;
+		constexpr int period = 24000;
+		constexpr float bsr = 48000.f;
+		std::vector<float> hop(static_cast<size_t>(period));
+		double prevBeat = 0.0;
+		int stepped = 0;
+		rigkit::audio::AudioFeatureFrame last{};
+		for (int step = 0; step < 16; ++step) {
+			for (int i = 0; i < period; ++i) {
+				float s = 0.f;
+				if (i < 64) {
+					const float env = 1.f - static_cast<float>(i) / 64.f;
+					s = env * std::sin(2.f * 3.14159265f * 80.f * static_cast<float>(i) / bsr);
+				}
+				hop[static_cast<size_t>(i)] = s;
+			}
+			last = beats.push(hop.data(), period, bsr, 0.8f, 0.1f);
+			if (step >= 8) {
+				const double db = last.beat - prevBeat;
+				if (db > 0.7 && db < 1.3) {
+					++stepped;
+				}
+			}
+			prevBeat = last.beat;
+		}
+		if (!last.tempoLocked || last.bpm < 110.f || last.bpm > 130.f || stepped < 4) {
+			std::printf("audio_features_smoke FAIL pulse bpm=%.1f conf=%.2f beat=%.2f steps=%d "
+						"locked=%d\n",
+						last.bpm, last.beatConf, last.beat, stepped, last.tempoLocked ? 1 : 0);
+			return 1;
+		}
 	}
 
 	auto ellipse = rigkit::audio::createSendFx("ellipse");

@@ -88,17 +88,58 @@ int nearestFrame(const std::vector<float>& interleaved, float x, float y) {
 	return best;
 }
 
-glm::vec2 fitPoint(glm::vec2 p, float cx, float cy, float span, bool flipY) {
-	const float half = span * 0.5f;
-	float x = (p.x - cx) / half * 0.92f;
-	float y = (p.y - cy) / half * 0.92f;
+} // namespace
+
+constexpr float kFit = 0.92f;
+
+XyScopeFit xyScopeFit(float frameW, float frameH,
+					  const std::vector<std::vector<glm::vec2>>& contours) {
+	float minX = 0.f;
+	float minY = 0.f;
+	float maxX = 0.f;
+	float maxY = 0.f;
+	bool any = false;
+	for (const auto& contour : contours) {
+		for (const glm::vec2& p : contour) {
+			if (!any) {
+				minX = maxX = p.x;
+				minY = maxY = p.y;
+				any = true;
+			} else {
+				minX = std::min(minX, p.x);
+				minY = std::min(minY, p.y);
+				maxX = std::max(maxX, p.x);
+				maxY = std::max(maxY, p.y);
+			}
+		}
+	}
+	XyScopeFit fit;
+	fit.cx = (frameW >= 1.f) ? frameW * 0.5f : (minX + maxX) * 0.5f;
+	fit.cy = (frameH >= 1.f) ? frameH * 0.5f : (minY + maxY) * 0.5f;
+	fit.span = std::max(frameW, frameH);
+	if (fit.span < 1.f) {
+		fit.span = std::max(maxX - minX, maxY - minY);
+	}
+	if (fit.span < 1e-4f) {
+		fit.span = 1.f;
+	}
+	if (any) {
+		const float reach = std::max(std::max(std::fabs(minX - fit.cx), std::fabs(maxX - fit.cx)),
+									 std::max(std::fabs(minY - fit.cy), std::fabs(maxY - fit.cy)));
+		fit.span = std::max(fit.span, reach * 2.f);
+	}
+	return fit;
+}
+
+glm::vec2 xyScopeFitPoint(glm::vec2 p, const XyScopeFit& fit, bool flipY) {
+	const float half = std::max(fit.span * 0.5f, 1e-4f);
+	float x = (p.x - fit.cx) / half * kFit;
+	float y = (p.y - fit.cy) / half * kFit;
 	if (flipY) {
 		y = -y;
 	}
 	return {std::clamp(x, -1.f, 1.f), std::clamp(y, -1.f, 1.f)};
 }
-
-} // namespace
 
 float XyScopeSynth::maxTraceHzFor(float sampleRate) {
 	const float sr = sampleRate > 0.f ? sampleRate : 48000.f;
@@ -184,51 +225,26 @@ void XyScopeSynth::rebuild() {
 	};
 	std::vector<Seg> segs;
 	glm::vec2 prev{0.f};
+	glm::vec2 loopStart{0.f};
 	bool hasPrev = false;
+	bool hasLoop = false;
 
 	for (const auto& set : m_sets) {
-		float minX = 0.f;
-		float minY = 0.f;
-		float maxX = 0.f;
-		float maxY = 0.f;
-		bool any = false;
-		if (set.frameW < 1.f || set.frameH < 1.f) {
-			for (const auto& contour : set.contours) {
-				for (const glm::vec2& p : contour) {
-					if (!any) {
-						minX = maxX = p.x;
-						minY = maxY = p.y;
-						any = true;
-					} else {
-						minX = std::min(minX, p.x);
-						minY = std::min(minY, p.y);
-						maxX = std::max(maxX, p.x);
-						maxY = std::max(maxY, p.y);
-					}
-				}
-			}
-		}
-		const float cx = (set.frameW >= 1.f) ? set.frameW * 0.5f : (minX + maxX) * 0.5f;
-		const float cy = (set.frameH >= 1.f) ? set.frameH * 0.5f : (minY + maxY) * 0.5f;
-		float span = std::max(set.frameW, set.frameH);
-		if (span < 1.f) {
-			span = std::max(maxX - minX, maxY - minY);
-		}
-		if (span < 1e-4f) {
-			span = 1.f;
-		}
-
+		const XyScopeFit fit = xyScopeFit(set.frameW, set.frameH, set.contours);
 		for (const auto& contour : set.contours) {
 			if (contour.size() < 2) {
 				continue;
 			}
-			const glm::vec2 first = fitPoint(contour.front(), cx, cy, span, m_flipY);
+			const glm::vec2 first = xyScopeFitPoint(contour.front(), fit, m_flipY);
 			if (hasPrev) {
 				segs.push_back({prev, first, false});
+			} else {
+				loopStart = first;
+				hasLoop = true;
 			}
 			glm::vec2 a = first;
 			for (size_t i = 1; i < contour.size(); ++i) {
-				const glm::vec2 b = fitPoint(contour[i], cx, cy, span, m_flipY);
+				const glm::vec2 b = xyScopeFitPoint(contour[i], fit, m_flipY);
 				if (glm::distance(a, b) < 1e-6f) {
 					continue;
 				}
@@ -238,6 +254,9 @@ void XyScopeSynth::rebuild() {
 			prev = a;
 			hasPrev = true;
 		}
+	}
+	if (hasPrev && hasLoop && glm::distance(prev, loopStart) >= 1e-6f) {
+		segs.push_back({prev, loopStart, false});
 	}
 
 	float drawLen = 0.f;

@@ -32,8 +32,10 @@ namespace rigkit {
  * The audio thread runs cheap one-pole
  * band splits (~200 Hz / ~2 kHz) and keeps a short waveform ring; every UI frame
  * `update` turns those into normalized 0..1 levels (slow auto-gain so quiet and loud
- * material both land in range), a Hann-windowed FFT, and spectral features
- * (centroid / spread / rolloff / flatness / flux / onset / pitch / chroma / BPM).
+ * material both land in range) and a Hann spectrum for the ISF image. New samples
+ * are analyzed in 512-sample hops: spectral features (centroid / spread / rolloff /
+ * flatness / flux / onset / pitch / chroma) and a predominant-local-pulse beat
+ * track (tempo, phase, confidence).
  * Those publish to the node `AudioBus` (`mod.audio` / `mod.note` scalars + ISF
  * `audio` / `audioFFT` images). Detected tempo fills `TempoBus` when no
  * transport is playing so `mod.beat` can lock and fire early (`ahead` / `predict`).
@@ -314,6 +316,9 @@ class rigAudio : public IPack {
 	float m_inputPeak = 0.f;
 
 	std::unique_ptr<audio::AudioAnalyzer> m_analyzer;
+	/// Samples of the capture ring already fed to the hop analyzer.
+	uint64_t m_anaSerial = 0;
+	bool m_anaArmed = false;
 	bool m_featLocked = false;
 	float m_featBpm = 0.f;
 	float m_featBeatConf = 0.f;

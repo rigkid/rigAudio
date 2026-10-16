@@ -224,8 +224,8 @@ AudioFeatureFrame AudioAnalyzer::process(const float* wave, const float* mag, fl
 		median = tmp[m_fluxCount / 2];
 	}
 
-	const bool onset = out.flux > median * 1.6f + 0.08f && m_onsetRefractory <= 0.f &&
-					   out.flux > 0.12f;
+	const bool onset =
+		out.flux > median * 1.6f + 0.08f && m_onsetRefractory <= 0.f && out.flux > 0.12f;
 	if (onset) {
 		out.onset = 1.f;
 		m_onsetRefractory = 0.08f;
@@ -279,8 +279,8 @@ AudioFeatureFrame AudioAnalyzer::process(const float* wave, const float* mag, fl
 		if (total >= 3 && votes[best] >= 2) {
 			const float guess = 75.f + static_cast<float>(best) * 10.f;
 			m_bpm = m_bpm > 1.f ? m_bpm + (guess - m_bpm) * 0.25f : guess;
-			m_beatConf = std::clamp(static_cast<float>(votes[best]) / static_cast<float>(total),
-									0.f, 1.f);
+			m_beatConf =
+				std::clamp(static_cast<float>(votes[best]) / static_cast<float>(total), 0.f, 1.f);
 		} else {
 			m_beatConf *= std::exp(-dt / 2.f);
 		}

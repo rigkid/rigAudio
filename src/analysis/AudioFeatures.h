@@ -16,8 +16,8 @@ struct AudioFeatureFrame {
 	float warmth = 0.f;	  ///< 0..1 bass vs treble
 	float onset = 0.f;	  ///< 1 on a detected attack this frame
 	float pitchHz = 0.f;
-	float midi = 0.f;	  ///< Fractional MIDI note
-	float chroma = 0.f;	  ///< Pitch class 0..1 (C = 0)
+	float midi = 0.f;	///< Fractional MIDI note
+	float chroma = 0.f; ///< Pitch class 0..1 (C = 0)
 	float pitchConf = 0.f;
 	float bpm = 0.f;
 	float beatConf = 0.f;

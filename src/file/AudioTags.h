@@ -35,5 +35,11 @@ struct AudioTags {
  */
 AudioTags readTags(const std::string& path);
 
+/**
+ * @brief Write tags for WAV (LIST INFO), FLAC (Vorbis comment), or MP3 (ID3v2).
+ * @return False when the path cannot be updated.
+ */
+bool writeTags(const std::string& path, const AudioTags& tags);
+
 } // namespace audio
 } // namespace rigkit

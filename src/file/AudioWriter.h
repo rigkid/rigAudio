@@ -81,6 +81,17 @@ class WavStream {
 bool saveWav(const std::string& path, const float* samples, uint64_t frames, int channels,
 			 int sampleRate, WavFormat format = WavFormat::Pcm16);
 
+/** @brief Write 16-bit FLAC. `level` is reserved (verbatim frames). */
+bool saveFlac(const std::string& path, const float* samples, uint64_t frames, int channels,
+			  int sampleRate, int level = 5);
+
+/**
+ * @brief Write CBR MP3 (16-bit, 1-2 ch). `bitrateKbps` is 128/160/192/256/320.
+ * @details `vbr` + `quality` reserved for a later VBR path; CBR is used now.
+ */
+bool saveMp3(const std::string& path, const float* samples, uint64_t frames, int channels,
+			 int sampleRate, int bitrateKbps = 192, bool vbr = false, int quality = 4);
+
 /**
  * @brief Average interleaved channels into one mono buffer of `frames` samples.
  * @details Already-mono input copies through. `out` must hold `frames` floats.

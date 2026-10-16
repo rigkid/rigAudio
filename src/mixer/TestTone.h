@@ -3,7 +3,7 @@
 #include <atomic>
 #include <cmath>
 
-#include "ISynth.h"
+#include "mixer/ISynth.h"
 
 namespace rigkit {
 namespace audio {

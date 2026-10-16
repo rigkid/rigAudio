@@ -27,13 +27,17 @@ running.
 - `Microphone` - a capture device. On Windows, desktop apps need
   Settings > Privacy > Microphone enabled.
 - `Loopback` - system audio (WASAPI only; falls back to the microphone
-  elsewhere).
+  elsewhere). Pick which playback device to tap (default = Windows default
+  output). USB mixers often show a Speakers endpoint that is silent unless
+  Windows is playing into it - for analog/USB capture, use Microphone and
+  pick the mixer's recording device.
 
 Source and input device are user preferences (File > Preferences >
 **Audio** > Capture, section `rigAudio.capture`): **Source** picks Microphone or System Loopback,
 **Input Device** picks the system default or any capture device enumerated at
-startup (microphone source only - loopback always follows the system output).
-Changing either restarts capture immediately; the choice persists in
+startup (Microphone source). **Loopback Device** picks which playback output
+to tap (System Loopback). Changing either restarts capture immediately; the
+choice persists in
 `rigkit_settings.json` like every other preference section.
 
 ## Playback - `mixer()`
@@ -42,13 +46,34 @@ Stereo mixer over the default playback device, idle until `start()`. Renders
 registered `ISynth` sources (rigOpen303, rigDexed, or app-local synths) and
 `AudioFile` sample voices (WAV / FLAC / MP3, decoded in memory), then runs
 DAW-style parallel sends (`ISendFx`). Built-in send effects: `pass`,
-`schroeder` (comb + allpass reverb), `bitcrush` (rate/depth crush into a
-resonant lowpass); packs register more via `registerSendFx`. Audio-thread
+`highpass` / `lowpass` (resonant SVF), `schroeder` / `reverb` (comb + allpass
+reverb), `delay` (ping-pong echo),
+`exciter` (highpassed harmonics), `drive` (full-band saturation), `phaser`
+(four-stage stereo phaser), `bitcrush` (rate/depth crush into a resonant
+lowpass), `ellipse` (24 dB/oct side highpass, bass-mono below the
+crossover), `lowshelf` / `highshelf` / `bell` (RBJ, stereo or mid/side),
+`width` (side scale), `limiter` (linked peak duck above a threshold),
+`ceiling` (linked clip at the rail), `deesser` (split-band sibilance duck),
+`ringmod` (sine-carrier ring modulator);
+packs register more via `registerSendFx`. Audio-thread
 callbacks never allocate; note and parameter calls stay Update-thread cheap.
+Apps tap the post-fader stereo output with `mixer().setOutputTap` /
+`takeOutputTap` (fixed 65536-frame ring; the audio thread only copies).
+Lock-free cut meters on the same bus: `masterCorrelation` (L/R, -1..+1),
+`masterVertical` (lowpassed side ~150 Hz), `masterRiaaPeak` (IEC emphasis
+peak; the speakers still hear the flat master).
 
 Playback settings live in the same Preferences page (File > Preferences >
 **Audio** > Playback, section `rigAudio.playback`):
 
+- **Output Device** - where playback goes. System Default, or any output
+  enumerated at startup (the same list as Capture's **Playback to tap**).
+  Changing it restarts the device. The mixer uses that enumeration's context
+  and refuses the null backend, which accepts writes and plays nothing.
+- **Scope Device** - card for the XY oscilloscope. Same as output (default)
+  plays the trace on Output Device. Any other card opens a second playback
+  device, so the mix and the scope can run at the same time. Picking the same
+  endpoint as Output Device stays on the one device.
 - **Sample Rate** - device rate; Device Native (default) or 44.1 / 48 / 88.2 /
   96 kHz (`mixer().setDeviceConfig`). Changing it restarts playback.
 - **Buffer Size** - device period in frames; Auto (default) or 64..2048.
@@ -61,6 +86,19 @@ Playback settings live in the same Preferences page (File > Preferences >
   spans, a cheap pre-decimation lowpass that stops content above the output
   Nyquist folding back into band (`mixer().setAntialias`). Off is the raw
   linear-interp read - brighter, aliased, the classic sampler crunch.
+
+## XY oscilloscope
+
+`setXyScope(true)` plays polylines as stereo: left is X, right is Y.
+**Scope Device** picks the card. Same as output uses the mix device; another
+card opens a second playback device and the trace plays only there. Feed
+canvas-pixel contours from Update with `xyScope()->setContourSets`. The trace
+loops at `setXyScopeTraceHz` (default 40). Jumps between contours are a few
+samples, so the beam crosses them fast.
+PixelPlotter (Canvas panel) and KidVJ (Mix > Output) send mask paths, region
+outlines, and fill strokes. A picture with no vector strokes holds the beam
+at center. Patch tip to CH1 and ring to CH2, scope in XY. Sound-card outputs
+are usually AC-coupled, so a very slow trace drifts toward center.
 
 ## Beat - `beat()`
 

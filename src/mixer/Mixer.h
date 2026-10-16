@@ -2,13 +2,27 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
-#include "AudioFile.h"
-#include "ISendFx.h"
-#include "ISynth.h"
+#include "file/AudioFile.h"
+#include "fx/ISendFx.h"
+#include "mixer/GainEnv.h"
+#include "mixer/ISynth.h"
 
 namespace rigkit {
 namespace audio {
+
+/**
+ * @brief Stereo balance from a pan knob.
+ * @param pan -1 full left, 0 center, +1 full right.
+ * @details Linear balance. Center leaves both channels at full gain.
+ * Hard left or hard right mutes the other channel.
+ */
+inline void balanceFromPan(float pan, float& left, float& right) {
+	const float p = pan < -1.f ? -1.f : (pan > 1.f ? 1.f : pan);
+	left = p < 0.f ? 1.f : 1.f - p;
+	right = p > 0.f ? 1.f : 1.f + p;
+}
 
 /**
  * @brief Stereo playback mixer - synths, sample voices, and send effects.
@@ -17,6 +31,9 @@ namespace audio {
  * their `AudioFile`, then every send effect independently reads the mix scaled
  * by its send level and returns wet scaled by its return level (parallel
  * DAW-style sends; chain serially inside one `ISendFx` when order matters).
+ * Master inserts then wet/dry-replace the bus (`addInsertFx`).
+ * Apps tap the post-fader stereo output with `setOutputTap` /
+ * `takeOutputTap` (fixed ring; the callback only copies).
  * All mutation goes through one lock the audio callback also takes - calls are
  * Update-thread cheap, block-boundary safe, and never allocate on the audio
  * thread.
@@ -35,10 +52,27 @@ class Mixer {
 	Mixer(const Mixer&) = delete;
 	Mixer& operator=(const Mixer&) = delete;
 
-	/** @brief Open the default playback device (native rate). False when none. */
+	/**
+	 * @brief Open playback. False when no real device starts.
+	 * @details Uses the output chosen by `setOutputTarget` (null id = system
+	 * default). A null miniaudio backend counts as failure - it accepts writes
+	 * and plays nothing.
+	 */
 	bool start();
 	void stop();
 	bool running() const;
+	/** @brief Name of the open playback device, empty while stopped. */
+	std::string deviceName() const;
+	/** @brief Why the last `start` failed, empty after a successful open. */
+	std::string lastError() const;
+
+	/**
+	 * @brief Playback context + device id from the same enumeration.
+	 * @details Both null selects the system default on a private context.
+	 * `deviceId` is copied. Restarts the device when it is already running.
+	 * Pass the pack's miniaudio context so the id matches the device list.
+	 */
+	void setOutputTarget(void* context, const void* deviceId);
 	/** @brief Device rate in Hz (0 until started). */
 	float sampleRate() const;
 
@@ -51,7 +85,8 @@ class Mixer {
 	 * @details `startFrame` is the read head (negative still means pre-roll).
 	 * Silence until `gateFrame`. At `endFrame` (>= 0) the voice stops, or wraps
 	 * back to the gate when `loop` is set. Equal-power fades are in file frames
-	 * from the gate / to the end.
+	 * from the gate / to the end. `pan` is a stereo balance on the voice
+	 * (-1 full left, 0 both channels full, +1 full right).
 	 */
 	struct VoiceWindow {
 		double startFrame = 0.0;
@@ -59,6 +94,8 @@ class Mixer {
 		double gateFrame = 0.0;
 		double fadeInFrames = 0.0;
 		double fadeOutFrames = 0.0;
+		float pan = 0.f;
+		std::vector<GainCmd> envelope;
 
 		VoiceWindow() = default;
 		VoiceWindow(double start) : startFrame(start) {}
@@ -87,12 +124,36 @@ class Mixer {
 	double voicePosition(int voiceId) const;
 	/** @brief Live gain change; no-op when the voice is gone. */
 	void setVoiceGain(int voiceId, float gain);
+	/** @brief Live playback-speed change (1 = native); no-op when the voice is gone. */
+	void setVoicePitch(int voiceId, float pitch);
+	/**
+	 * @brief Live stereo balance; no-op when the voice is gone.
+	 * @param pan -1 full left, 0 center, +1 full right. Center leaves both
+	 *        channels at full gain (`balanceFromPan`).
+	 */
+	void setVoicePan(int voiceId, float pan);
 
 	/**
 	 * @brief Decaying peak of the master output (0..1). Lock-free.
 	 * @details Updated on the audio thread; UI can read every frame.
 	 */
 	float masterLevel() const;
+	/**
+	 * @brief Block correlation of the post-fader L/R pair (-1..+1). Lock-free.
+	 * @details +1 is mono / in phase. -1 is opposite-phase. Silence holds
+	 * the last value.
+	 */
+	float masterCorrelation() const;
+	/**
+	 * @brief Decaying level of the lowpassed side (~150 Hz). Lock-free.
+	 * @details The number that tracks vertical groove motion. 0..1.
+	 */
+	float masterVertical() const;
+	/**
+	 * @brief Decaying peak after IEC RIAA emphasis (3180/318/75 us). Lock-free.
+	 * @details The speakers hear the flat master; this is cutter headroom. 0..1.
+	 */
+	float masterRiaaPeak() const;
 	/**
 	 * @brief Decaying peak of one voice (0..1), or 0 when it is not sounding.
 	 */
@@ -105,6 +166,19 @@ class Mixer {
 	 */
 	ISendFx* addSendFx(const std::string& id, float sendLevel = 1.f, float returnLevel = 1.f);
 	void clearSendFx();
+
+	/**
+	 * @brief Append a master-bus insert (wet/dry replace after the send chain).
+	 * @details `mix` 0 keeps the dry bus; 1 replaces it with the effect output.
+	 */
+	ISendFx* addInsertFx(const std::string& id, float mix = 0.f);
+	void setInsertMix(int index, float mix);
+	float insertMix(int index) const;
+	ISendFx* insertFx(int index);
+	int insertCount() const;
+	void removeInsertFx(int index);
+	void moveInsertFx(int from, int to);
+	void clearInsertFx();
 
 	void setMasterGain(float gain);
 	float masterGain() const;
@@ -135,6 +209,22 @@ class Mixer {
 	 */
 	void setAntialias(bool on);
 	bool antialias() const;
+
+	/**
+	 * @brief Tap the post-fader stereo output for a live bounce.
+	 * @details On: allocates a 65536-frame ring on this thread. The audio
+	 * callback copies each clamped block into it (no alloc, no extra lock).
+	 * Off: waits for the in-flight callback, then the caller drains the tail
+	 * with `takeOutputTap`.
+	 */
+	void setOutputTap(bool on);
+	bool outputTap() const;
+	/**
+	 * @brief Interleaved stereo samples written since the last call (UI thread).
+	 */
+	void takeOutputTap(std::vector<float>& out);
+	/** @brief True when the UI stalled past the ring and a block was dropped. */
+	bool outputTapOverflow() const;
 
   private:
 	std::unique_ptr<Impl> m_impl;

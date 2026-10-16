@@ -1,4 +1,4 @@
-#include "BeatClock.h"
+#include "beat/BeatClock.h"
 
 #include <algorithm>
 #include <cmath>

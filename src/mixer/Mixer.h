@@ -226,6 +226,14 @@ class Mixer {
 	/** @brief True when the UI stalled past the ring and a block was dropped. */
 	bool outputTapOverflow() const;
 
+	/**
+	 * @brief Copy the latest post-fader stereo frames without draining the bounce tap.
+	 * @details Always written while the mixer is running. @p frames is clamped to
+	 * `kPeekFrames`. Empty when the mixer has not started. Interleaved L R, -1..1.
+	 */
+	void copyLatestOutput(std::vector<float>& out, int frames) const;
+	static constexpr int kPeekFrames = 1024;
+
   private:
 	std::unique_ptr<Impl> m_impl;
 };

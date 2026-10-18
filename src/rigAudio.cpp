@@ -423,6 +423,19 @@ bool rigAudio::routeXyScope() {
 	return true;
 }
 
+void rigAudio::setScopeDevice(int index) {
+	if (m_playbackPrefs.scopeCount > 0) {
+		index = std::clamp(index, 0, m_playbackPrefs.scopeCount - 1);
+	} else {
+		index = 0;
+	}
+	if (index == m_playbackPrefs.scopeDevice) {
+		return;
+	}
+	m_playbackPrefs.scopeDevice = index;
+	applyPlayback();
+}
+
 void rigAudio::applyPlayback() {
 	m_playbackPrefs.outputDevice =
 		std::clamp(m_playbackPrefs.outputDevice, 0, std::max(0, m_playbackPrefs.outputCount - 1));

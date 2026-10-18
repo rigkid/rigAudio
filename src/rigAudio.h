@@ -94,6 +94,17 @@ class rigAudio : public IPack {
 	CaptureSettings& captureSettings() { return m_prefs; }
 	const CaptureSettings& captureSettings() const { return m_prefs; }
 
+	/// Live user preferences (`rigAudio.playback` section, Preferences > Audio > Playback).
+	PlaybackSettings& playbackSettings() { return m_playbackPrefs; }
+	const PlaybackSettings& playbackSettings() const { return m_playbackPrefs; }
+	/**
+	 * @brief Card the XY beam plays on (`scopeDevice` in playback prefs).
+	 * @details 0 = same as the main output. Any other index is that playback
+	 * device. Routes a live scope immediately.
+	 */
+	void setScopeDevice(int index);
+	int scopeDevice() const { return m_playbackPrefs.scopeDevice; }
+
 	/** @brief Playback mixer (synths, sample voices, send fx). Idle until started. */
 	audio::Mixer& mixer() { return m_mixer; }
 

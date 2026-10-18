@@ -223,6 +223,11 @@ struct Mixer::Impl {
 
 	void pushTap(const float* samples, int frames);
 
+	static constexpr uint32_t kPeekFrames = 1024;
+	std::vector<float> peekRing = std::vector<float>(kPeekFrames * 2, 0.f);
+	std::atomic<uint32_t> peekWrite{0};
+	void pushPeek(const float* samples, int frames);
+
 	int allocMeter(int voiceId) {
 		for (int i = 0; i < kMeterSlots; ++i) {
 			int expected = -1;
@@ -336,6 +341,7 @@ void Mixer::Impl::render(float* out, ma_uint32 frameCount) {
 		publishMeter(masterMeter, masterPeak);
 		publishCutMeters(dest, block);
 		pushTap(dest, block);
+		pushPeek(dest, block);
 		offset += static_cast<ma_uint32>(block);
 	}
 }
@@ -359,6 +365,20 @@ void Mixer::Impl::pushTap(const float* samples, int frames) {
 		tapRing[static_cast<size_t>(idx) * 2 + 1] = samples[i * 2 + 1];
 	}
 	tapWrite.store((w + static_cast<uint32_t>(frames)) % cap, std::memory_order_release);
+}
+
+void Mixer::Impl::pushPeek(const float* samples, int frames) {
+	if (peekRing.empty() || frames <= 0) {
+		return;
+	}
+	const uint32_t cap = static_cast<uint32_t>(peekRing.size() / 2);
+	uint32_t w = peekWrite.load(std::memory_order_relaxed);
+	for (int i = 0; i < frames; ++i) {
+		const uint32_t idx = (w + static_cast<uint32_t>(i)) % cap;
+		peekRing[static_cast<size_t>(idx) * 2] = samples[i * 2];
+		peekRing[static_cast<size_t>(idx) * 2 + 1] = samples[i * 2 + 1];
+	}
+	peekWrite.store((w + static_cast<uint32_t>(frames)) % cap, std::memory_order_release);
 }
 
 void Mixer::Impl::setupCutMeters(float sampleRate) {
@@ -911,6 +931,25 @@ void Mixer::takeOutputTap(std::vector<float>& out) {
 
 bool Mixer::outputTapOverflow() const {
 	return m_impl->tapOverflow.load(std::memory_order_relaxed);
+}
+
+void Mixer::copyLatestOutput(std::vector<float>& out, int frames) const {
+	out.clear();
+	if (m_impl->peekRing.empty() || frames <= 0) {
+		return;
+	}
+	const uint32_t cap = static_cast<uint32_t>(m_impl->peekRing.size() / 2);
+	const uint32_t n = std::min(static_cast<uint32_t>(frames), cap);
+	out.resize(static_cast<size_t>(n) * 2);
+	const uint32_t w = m_impl->peekWrite.load(std::memory_order_acquire);
+	const uint32_t start = (w + cap - n) % cap;
+	const uint32_t first = std::min(n, cap - start);
+	std::memcpy(out.data(), m_impl->peekRing.data() + static_cast<size_t>(start) * 2,
+				static_cast<size_t>(first) * 2 * sizeof(float));
+	if (first < n) {
+		std::memcpy(out.data() + static_cast<size_t>(first) * 2, m_impl->peekRing.data(),
+					static_cast<size_t>(n - first) * 2 * sizeof(float));
+	}
 }
 
 } // namespace audio

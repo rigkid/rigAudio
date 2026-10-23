@@ -272,6 +272,8 @@ class rigAudio : public IPack {
 	/// True after setup() wants a capture stream. Device pickers must retry
 	/// even when the last open failed (`m_running` is false).
 	bool m_captureEnabled = false;
+	float m_audioStaleSec = 0.f; ///< Seconds since the callback last delivered frames.
+	float m_audioRetrySec = 0.f; ///< Backoff before the next stale-device restart.
 	std::string m_deviceName;
 	std::string m_lastError;
 

@@ -729,6 +729,26 @@ void rigAudio::update(float deltaTime) {
 			frames = m_cap->frames;
 			m_cap->frames = 0;
 		}
+		// A dead interface stops its callback but leaves m_running set, so
+		// without this the meters, FFT and beat tracker would republish the
+		// last ring forever and look like a very steady signal. Restart
+		// with backoff; a healthy device delivers frames every callback,
+		// digital silence included, so this only fires on real loss.
+		m_audioRetrySec = std::max(0.f, m_audioRetrySec - std::max(0.f, deltaTime));
+		if (frames > 0) {
+			m_audioStaleSec = 0.f;
+		} else {
+			m_audioStaleSec += std::max(0.f, deltaTime);
+			if (m_audioStaleSec > 5.f && m_audioRetrySec <= 0.f) {
+				m_audioStaleSec = 0.f;
+				m_audioRetrySec = 10.f;
+				warning("audio capture stale - restarting device");
+				stopDevice();
+				if (!startDevice()) {
+					warning("audio capture unavailable - mod.audio nodes will output 0");
+				}
+			}
+		}
 		// Input gain lifts quiet mics for the meters and is applied to the
 		// recording when the take is drained.
 		const float g = std::clamp(m_prefs.gain, 0.1f, 100.f);

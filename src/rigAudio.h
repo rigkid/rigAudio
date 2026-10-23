@@ -236,6 +236,13 @@ class rigAudio : public IPack {
 	/** @brief Interleaved samples captured since the last call (UI thread). */
 	void takeMonitorChunk(std::vector<float>& out);
 
+	/// Last capture-frame pulse. Updated in `update`, so a host reading it
+	/// during its own update sees the previous frame.
+	bool tempoLocked() const { return m_featLocked; }
+	float detectedBpm() const { return m_featBpm; }
+	float detectedBeatConfidence() const { return m_featBeatConf; }
+	double detectedBeat() const { return m_featBeat; }
+
   private:
 	bool startDevice();
 	bool tryStartDevice(Source src, int input);

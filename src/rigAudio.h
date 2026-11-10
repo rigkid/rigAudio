@@ -104,6 +104,13 @@ class rigAudio : public IPack {
 	 */
 	void setScopeDevice(int index);
 	int scopeDevice() const { return m_playbackPrefs.scopeDevice; }
+	/**
+	 * @brief Rebuild the capture and playback combo lists.
+	 * @details Keeps the current selection when that card is still there.
+	 * Headphones and Bluetooth endpoints appear after they connect. Does not
+	 * restart a device that is still in the list.
+	 */
+	void refreshDevices();
 
 	/** @brief Playback mixer (synths, sample voices, send fx). Idle until started. */
 	audio::Mixer& mixer() { return m_mixer; }
@@ -281,6 +288,7 @@ class rigAudio : public IPack {
 	bool m_captureEnabled = false;
 	float m_audioStaleSec = 0.f; ///< Seconds since the callback last delivered frames.
 	float m_audioRetrySec = 0.f; ///< Backoff before the next stale-device restart.
+	float m_devicePollSec = 0.f; ///< Seconds since the last device-list refresh.
 	std::string m_deviceName;
 	std::string m_lastError;
 

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -252,6 +254,7 @@ void rigAudio::setup() {
 	} else {
 		spdlog::warn("[rigAudio] rigProject not loaded - music .rig codecs skipped");
 	}
+	m_prefs.onRescan = [this] { refreshDevices(); };
 	if (auto* engine = getEngine()) {
 		if (auto* settings = engine->getSettingsManager()) {
 			settings->registerPreferences(
@@ -344,6 +347,106 @@ void rigAudio::enumerateInputs() {
 	}
 	m_prefs.cvNames = m_cvLabels.data();
 	m_prefs.cvCount = static_cast<int>(m_cvLabels.size());
+}
+
+void rigAudio::refreshDevices() {
+	const int oldOut = m_playbackPrefs.outputDevice;
+	const int oldScope = m_playbackPrefs.scopeDevice;
+	const int oldIn = m_prefs.inputDevice;
+	const int oldLoop = m_prefs.loopbackDevice;
+	const int oldCv = m_prefs.cvDevice;
+
+	auto nameAt = [](const std::vector<std::string>& names, int index) -> std::string {
+		if (index < 0 || index >= static_cast<int>(names.size())) {
+			return {};
+		}
+		return names[static_cast<size_t>(index)];
+	};
+	auto copyId = [](const std::vector<ma_device_id>& ids, int comboIndex, ma_device_id& out) {
+		if (comboIndex <= 0) {
+			return false;
+		}
+		const int i = comboIndex - 1;
+		if (i < 0 || i >= static_cast<int>(ids.size())) {
+			return false;
+		}
+		out = ids[static_cast<size_t>(i)];
+		return true;
+	};
+	auto matchId = [](const std::vector<ma_device_id>& ids, bool haveId, const ma_device_id& id,
+					  const std::vector<std::string>& names, const std::string& name) {
+		if (haveId) {
+			for (size_t i = 0; i < ids.size(); ++i) {
+				if (std::memcmp(&ids[i], &id, sizeof(id)) == 0) {
+					return static_cast<int>(i) + 1;
+				}
+			}
+		}
+		for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+			if (names[static_cast<size_t>(i)] == name) {
+				return i;
+			}
+		}
+		return 0;
+	};
+
+	ma_device_id outId{};
+	ma_device_id scopeId{};
+	ma_device_id inId{};
+	ma_device_id loopId{};
+	ma_device_id cvId{};
+	const bool haveOut = m_cap && copyId(m_cap->playbackIds, oldOut, outId);
+	const bool haveScope =
+		m_cap && oldScope > 1 && copyId(m_cap->playbackIds, oldScope - 1, scopeId);
+	const bool haveIn = m_cap && copyId(m_cap->inputIds, oldIn, inId);
+	const bool haveLoop = m_cap && copyId(m_cap->playbackIds, oldLoop, loopId);
+	const bool haveCv = m_cap && oldCv > 0 && copyId(m_cap->inputIds, oldCv, cvId);
+	const std::string outName = nameAt(m_loopbackNames, oldOut);
+	const std::string scopeName = nameAt(m_scopeNames, oldScope);
+	const std::string inName = nameAt(m_inputNames, oldIn);
+	const std::string loopName = nameAt(m_loopbackNames, oldLoop);
+	const std::string cvName = nameAt(m_cvNames, oldCv);
+
+	enumerateInputs();
+
+	const int newOut =
+		m_cap ? matchId(m_cap->playbackIds, haveOut, outId, m_loopbackNames, outName) : 0;
+	int newScope = 0;
+	if (oldScope <= 0) {
+		newScope = 0;
+	} else if (oldScope == 1) {
+		newScope = 1;
+	} else {
+		const int play =
+			m_cap ? matchId(m_cap->playbackIds, haveScope, scopeId, m_loopbackNames, scopeName) : 0;
+		newScope = play > 0 ? play + 1 : 0;
+		if (newScope >= m_playbackPrefs.scopeCount) {
+			newScope = 0;
+		}
+	}
+	const int newIn = m_cap ? matchId(m_cap->inputIds, haveIn, inId, m_inputNames, inName) : 0;
+	const int newLoop =
+		m_cap ? matchId(m_cap->playbackIds, haveLoop, loopId, m_loopbackNames, loopName) : 0;
+	int newCv = 0;
+	if (oldCv > 0) {
+		newCv = m_cap ? matchId(m_cap->inputIds, haveCv, cvId, m_cvNames, cvName) : 0;
+	}
+
+	m_playbackPrefs.outputDevice = newOut;
+	m_playbackPrefs.scopeDevice = newScope;
+	m_prefs.inputDevice = newIn;
+	m_prefs.loopbackDevice = newLoop;
+	m_prefs.cvDevice = newCv;
+
+	const bool playLost = (oldOut > 0 && newOut == 0) || (oldScope > 1 && newScope == 0);
+	const bool capLost =
+		(oldIn > 0 && newIn == 0) || (oldLoop > 0 && newLoop == 0) || (oldCv > 0 && newCv == 0);
+	if (playLost) {
+		applyPlayback();
+	}
+	if (capLost && m_captureEnabled) {
+		applyPrefs();
+	}
 }
 
 const void* rigAudio::playbackDeviceId(int comboIndex) const {
@@ -713,6 +816,11 @@ const audio::XyContourSet& scopeTestCircleSet() {
 } // namespace
 
 void rigAudio::update(float deltaTime) {
+	m_devicePollSec += std::max(0.f, deltaTime);
+	if (m_devicePollSec >= 5.f) {
+		m_devicePollSec = 0.f;
+		refreshDevices();
+	}
 	drainRecord();
 	drainMonitor();
 	rig::node::AudioBusValues bus;

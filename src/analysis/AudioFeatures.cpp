@@ -273,6 +273,70 @@ AudioFeatureFrame AudioAnalyzer::push(const float* mono, int count, float sample
 	return out;
 }
 
+namespace {
+
+constexpr double kPiD = 3.14159265358979323846;
+
+void renorm(double& c, double& s) {
+	const double mag = std::sqrt(c * c + s * s);
+	if (mag > 1e-8) {
+		c /= mag;
+		s /= mag;
+	}
+}
+
+/// Project the activation window onto one tempo. The angle is a one-turn
+/// oscillator: std::sin of the raw show clock gets slower every hour, and
+/// this loop used to call it once per lag per BPM per hop.
+void tempoBin(const float* act, const float* hann, int n, double hz, double timeNow, double hopSec,
+			  double& re, double& im) {
+	const double cyclesNow = hz * timeNow;
+	const double phase = cyclesNow - std::floor(cyclesNow);
+	const double dCycles = hz * hopSec;
+	double c = std::cos(2.0 * kPiD * phase);
+	double s = std::sin(2.0 * kPiD * phase);
+	const double cs = std::cos(-2.0 * kPiD * dCycles);
+	const double sn = std::sin(-2.0 * kPiD * dCycles);
+	re = 0.0;
+	im = 0.0;
+	for (int k = 0; k <= n; ++k) {
+		const float a = act[n - k] * hann[n - k];
+		re += static_cast<double>(a) * c;
+		im -= static_cast<double>(a) * s;
+		const double nc = c * cs - s * sn;
+		const double ns = s * cs + c * sn;
+		c = nc;
+		s = ns;
+		if ((k & 31) == 31) {
+			renorm(c, s);
+		}
+	}
+}
+
+void addCosKernel(float* plp, const float* hann, int count, int center, double hz, double timeNow,
+				  double hopSec, double phi, float winSum) {
+	const double cycles0 = hz * (timeNow - static_cast<double>(center) * hopSec) - phi;
+	const double phase = cycles0 - std::floor(cycles0);
+	double c = std::cos(2.0 * kPiD * phase);
+	double s = std::sin(2.0 * kPiD * phase);
+	const double dCycles = hz * hopSec;
+	const double cs = std::cos(2.0 * kPiD * dCycles);
+	const double sn = std::sin(2.0 * kPiD * dCycles);
+	const float inv = winSum > 0.f ? 1.f / winSum : 1.f;
+	for (int i = 0; i < count; ++i) {
+		plp[i] += hann[i] * static_cast<float>(c) * inv;
+		const double nc = c * cs - s * sn;
+		const double ns = s * cs + c * sn;
+		c = nc;
+		s = ns;
+		if ((i & 31) == 31) {
+			renorm(c, s);
+		}
+	}
+}
+
+} // namespace
+
 void AudioAnalyzer::analyzeHop(const float* frame, float bass, float treble, bool& onset) {
 	const float sampleRate = static_cast<float>(m_srHz);
 	const double hopSec = static_cast<double>(kHop) / static_cast<double>(m_srHz);
@@ -399,13 +463,7 @@ void AudioAnalyzer::analyzeHop(const float* frame, float bass, float treble, boo
 			const double hz = static_cast<double>(bpm) / 60.0;
 			double re = 0.0;
 			double im = 0.0;
-			for (int k = 0; k <= m_N; ++k) {
-				const float a = m_act[m_N - k] * m_hann[m_N - k];
-				const double t = m_timeNow - static_cast<double>(k) * hopSec;
-				const double theta = 2.0 * static_cast<double>(kPi) * hz * t;
-				re += static_cast<double>(a) * std::cos(theta);
-				im -= static_cast<double>(a) * std::sin(theta);
-			}
+			tempoBin(m_act, m_hann, m_N, hz, m_timeNow, hopSec, re, im);
 			const float magT = static_cast<float>(std::sqrt(re * re + im * im));
 			tempoMag[bpm - kLo] = magT;
 			if (magT > bestMag) {
@@ -433,13 +491,7 @@ void AudioAnalyzer::analyzeHop(const float* frame, float bass, float treble, boo
 		const double hz = static_cast<double>(m_bpm) / 60.0;
 		double re = 0.0;
 		double im = 0.0;
-		for (int k = 0; k <= m_N; ++k) {
-			const float a = m_act[m_N - k] * m_hann[m_N - k];
-			const double t = m_timeNow - static_cast<double>(k) * hopSec;
-			const double theta = 2.0 * static_cast<double>(kPi) * hz * t;
-			re += static_cast<double>(a) * std::cos(theta);
-			im -= static_cast<double>(a) * std::sin(theta);
-		}
+		tempoBin(m_act, m_hann, m_N, hz, m_timeNow, hopSec, re, im);
 		phi = static_cast<float>(-std::atan2(im, re) / (2.0 * static_cast<double>(kPi)));
 	}
 
@@ -448,13 +500,8 @@ void AudioAnalyzer::analyzeHop(const float* frame, float bass, float treble, boo
 		std::memmove(m_plp, m_plp + 1, sizeof(float) * static_cast<size_t>(m_K - 1));
 		m_plp[m_K - 1] = 0.f;
 		const double hz = static_cast<double>(m_bpm) / 60.0;
-		for (int i = 0; i < m_K; ++i) {
-			const double t = m_timeNow + static_cast<double>(i - m_N) * hopSec;
-			const double cycles = hz * t - static_cast<double>(phi);
-			m_plp[i] += m_hann[i] *
-						static_cast<float>(std::cos(2.0 * static_cast<double>(kPi) * cycles)) /
-						m_winSum;
-		}
+		addCosKernel(m_plp, m_hann, m_K, m_N, hz, m_timeNow, hopSec, static_cast<double>(phi),
+					 m_winSum);
 	} else if (m_K > 2) {
 		std::memmove(m_plp, m_plp + 1, sizeof(float) * static_cast<size_t>(m_K - 1));
 		m_plp[m_K - 1] = 0.f;

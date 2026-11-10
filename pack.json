@@ -8,8 +8,8 @@
   "description": "Audio in and out (miniaudio). Capture analysis publishes level / bass / mid / treble to the node AudioBus; a playback Mixer renders ISynth sources, AudioFile sample voices, and ISendFx send effects; a polled BeatClock follows CMusicTransport.",
   "dependencies": [
     {
-      "name": "rigNodeComponent",
-      "url": "https://github.com/rigkid/rigNodeComponent.git",
+      "name": "rigNode",
+      "url": "https://github.com/rigkid/rigNode.git",
       "ref": "main"
     },
     {

@@ -1,7 +1,7 @@
 file(READ "${CMAKE_CURRENT_LIST_DIR}/pack.json" PACK_JSON)
 string(JSON PACK_NAME GET "${PACK_JSON}" name)
 
-foreach(_dep IN ITEMS rigNodeComponent rigComponent rigMusicComponent rigProject)
+foreach(_dep IN ITEMS rigNode rigComponent rigMusicComponent rigProject)
 	if(NOT TARGET ${_dep})
 		if(DEFINED RIGKIT_ROOT AND NOT RIGKIT_ROOT STREQUAL "")
 			set(_dep_dir "${RIGKIT_ROOT}/packs/${_dep}")
@@ -61,7 +61,7 @@ add_library(${PACK_NAME} STATIC
 	src/MusicSerializers.cpp
 	src/MusicSerializers.h
 )
-target_link_libraries(${PACK_NAME} PUBLIC rigkit rigNodeComponent rigComponent rigMusicComponent)
+target_link_libraries(${PACK_NAME} PUBLIC rigkit rigNode rigComponent rigMusicComponent)
 if(TARGET rigProject)
 	target_link_libraries(${PACK_NAME} PUBLIC rigProject)
 endif()

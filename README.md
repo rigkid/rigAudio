@@ -89,16 +89,12 @@ Playback settings live in the same Preferences page (File > Preferences >
 
 ## XY oscilloscope
 
-`setXyScope(true)` plays polylines as stereo: left is X, right is Y.
-**Scope Device** picks the card. Same as output uses the mix device; another
-card opens a second playback device and the trace plays only there. Feed
-canvas-pixel contours from Update with `xyScope()->setContourSets`. The trace
-loops at `setXyScopeTraceHz` (default 40). Jumps between contours are a few
-samples, so the beam crosses them fast.
-PixelPlotter (Canvas panel) and KidVJ (Mix > Output) send mask paths, region
-outlines, and fill strokes. A picture with no vector strokes holds the beam
-at center. Patch tip to CH1 and ring to CH2, scope in XY. Sound-card outputs
-are usually AC-coupled, so a very slow trace drifts toward center.
+XY oscilloscope output lives on the **rigScope** leaf (`setXyScope`,
+`publishScopeLayer`, `XyScopeSynth`). List that leaf in `app.json` (audio
+comes in nested). Playback prefs still hold Scope Device / XY Scope toggles;
+the leaf reads them each Update. Patch tip to CH1 and ring to CH2, scope in
+XY. Sound-card outputs are usually AC-coupled, so a very slow trace drifts
+toward center.
 
 ## Beat - `beat()`
 

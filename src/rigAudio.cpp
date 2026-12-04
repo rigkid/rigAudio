@@ -11,18 +11,17 @@
 #include <spdlog/spdlog.h>
 
 #include "core/RigKitEngine.h"
+#include "core/pack/MPack.h"
 #include "core/pack/PackRegistry.h"
 #include "core/util/MSettings.h"
 #include "ecs/MEcs.h"
 
-#include "rendering/ScopeOutput.h"
 #include "AudioBus.h"
 #include "CMusicClock.h"
 #include "CMusicTransport.h"
 #include "MusicSerializers.h"
 #include "analysis/AudioFeatures.h"
 #include "miniaudio.h"
-#include "mixer/XyScope.h"
 #include "rigProject.h"
 
 namespace rigkit {
@@ -449,6 +448,10 @@ void rigAudio::refreshDevices() {
 	}
 }
 
+void* rigAudio::playbackContext() {
+	return (m_cap && m_cap->ctxInit) ? static_cast<void*>(&m_cap->ctx) : nullptr;
+}
+
 const void* rigAudio::playbackDeviceId(int comboIndex) const {
 	if (!m_cap || comboIndex <= 0) {
 		return nullptr;
@@ -458,72 +461,6 @@ const void* rigAudio::playbackDeviceId(int comboIndex) const {
 		return nullptr;
 	}
 	return &m_cap->playbackIds[static_cast<size_t>(index)];
-}
-
-bool rigAudio::scopeSharesPlayback() const {
-	if (m_playbackPrefs.scopeDevice <= 0) {
-		return true;
-	}
-	return (m_playbackPrefs.scopeDevice - 1) == m_playbackPrefs.outputDevice;
-}
-
-bool rigAudio::routeXyScope() {
-	if (!m_xyScope) {
-		return false;
-	}
-	const bool share = scopeSharesPlayback();
-	void* ctx = (m_cap && m_cap->ctxInit) ? static_cast<void*>(&m_cap->ctx) : nullptr;
-	if (!share) {
-		const int combo = std::max(0, m_playbackPrefs.scopeDevice - 1);
-		m_scopeOut.setOutputTarget(ctx, playbackDeviceId(combo));
-		m_scopeOut.setDeviceConfig(m_playbackPrefs.sampleRateHz(), m_playbackPrefs.bufferFrames());
-		if (!m_scopeOut.running() && !m_scopeOut.start()) {
-			warning("XY scope unavailable - " + m_scopeOut.lastError());
-			m_mixer.removeSynth(m_xyScope);
-			m_scopeOut.removeSynth(m_xyScope);
-			if (!m_testTone && m_scopeStartedMixer) {
-				m_mixer.stop();
-				m_scopeStartedMixer = false;
-			}
-			m_scopeRoute = ScopeRoute::Off;
-			return false;
-		}
-	} else if (!m_mixer.running()) {
-		if (!m_mixer.start()) {
-			warning("XY scope unavailable - " + m_mixer.lastError());
-			m_mixer.removeSynth(m_xyScope);
-			m_scopeOut.removeSynth(m_xyScope);
-			m_scopeOut.stop();
-			m_scopeStartedMixer = false;
-			m_scopeRoute = ScopeRoute::Off;
-			return false;
-		}
-		if (!m_testTone) {
-			m_scopeStartedMixer = true;
-		}
-	}
-
-	if (share) {
-		if (m_scopeRoute != ScopeRoute::Main) {
-			m_scopeOut.removeSynth(m_xyScope);
-			m_scopeOut.stop();
-			m_mixer.addSynth(m_xyScope);
-			m_scopeRoute = ScopeRoute::Main;
-		}
-		applyScopeTap();
-		return true;
-	}
-	if (m_scopeRoute != ScopeRoute::Own) {
-		m_mixer.removeSynth(m_xyScope);
-		if (!m_testTone && m_scopeStartedMixer) {
-			m_mixer.stop();
-			m_scopeStartedMixer = false;
-		}
-		m_scopeOut.addSynth(m_xyScope);
-		m_scopeRoute = ScopeRoute::Own;
-	}
-	applyScopeTap();
-	return true;
 }
 
 void rigAudio::setScopeDevice(int index) {
@@ -544,14 +481,10 @@ void rigAudio::applyPlayback() {
 		std::clamp(m_playbackPrefs.outputDevice, 0, std::max(0, m_playbackPrefs.outputCount - 1));
 	m_playbackPrefs.scopeDevice =
 		std::clamp(m_playbackPrefs.scopeDevice, 0, std::max(0, m_playbackPrefs.scopeCount - 1));
-	void* ctx = (m_cap && m_cap->ctxInit) ? static_cast<void*>(&m_cap->ctx) : nullptr;
+	void* ctx = playbackContext();
 	m_mixer.setOutputTarget(ctx, playbackDeviceId(m_playbackPrefs.outputDevice));
 	m_mixer.setAntialias(m_playbackPrefs.antialias);
 	m_mixer.setDeviceConfig(m_playbackPrefs.sampleRateHz(), m_playbackPrefs.bufferFrames());
-	if (m_xyScope) {
-		routeXyScope();
-	}
-	setXyScope(m_playbackPrefs.scope);
 }
 
 void rigAudio::applyPrefs() {
@@ -792,29 +725,6 @@ int rigAudio::cvChannels() const {
 	return m_cap->cvChannels;
 }
 
-namespace {
-
-const audio::XyContourSet& scopeTestCircleSet() {
-	static const audio::XyContourSet set = [] {
-		audio::XyContourSet circle;
-		// Frame is 2x2 with the ring centered, so fit maps it to about ±0.92.
-		circle.frameW = 2.f;
-		circle.frameH = 2.f;
-		std::vector<glm::vec2> ring;
-		constexpr int kSteps = 64;
-		ring.reserve(static_cast<size_t>(kSteps) + 1);
-		for (int i = 0; i <= kSteps; ++i) {
-			const float t = static_cast<float>(i) / static_cast<float>(kSteps) * 6.2831853f;
-			ring.push_back({1.f + std::cos(t), 1.f + std::sin(t)});
-		}
-		circle.contours.push_back(std::move(ring));
-		return circle;
-	}();
-	return set;
-}
-
-} // namespace
-
 void rigAudio::update(float deltaTime) {
 	m_devicePollSec += std::max(0.f, deltaTime);
 	if (m_devicePollSec >= 5.f) {
@@ -1025,51 +935,6 @@ void rigAudio::update(float deltaTime) {
 
 	driveBeat(deltaTime);
 	publishTempo();
-
-	static uint64_t lastScopeSig = 0;
-	static size_t lastScopeCount = static_cast<size_t>(-1);
-	if (m_xyScope && m_scopeCal) {
-		lastScopeSig = 0;
-		lastScopeCount = static_cast<size_t>(-1);
-		m_xyScope->setLayers({"cal"}, {scopeTestCircleSet()});
-	} else if (m_xyScope) {
-		const auto& layers = scopeLayers();
-		uint64_t sig = 14695981039346656037ull;
-		bool hashed = !layers.empty();
-		for (const ScopeLayer& layer : layers) {
-			if (layer.hash == 0) {
-				hashed = false;
-			}
-			sig ^= layer.hash + static_cast<uint64_t>(layer.contours.size());
-			sig *= 1099511628211ull;
-		}
-		if (hashed && sig == lastScopeSig && layers.size() == lastScopeCount) {
-			return;
-		}
-		lastScopeSig = hashed ? sig : 0;
-		lastScopeCount = layers.size();
-		std::vector<std::string> ids;
-		std::vector<audio::XyContourSet> sets;
-		ids.reserve(layers.size());
-		sets.reserve(layers.size());
-		for (const ScopeLayer& layer : layers) {
-			audio::XyContourSet set;
-			set.frameW = layer.frameW;
-			set.frameH = layer.frameH;
-			set.contours.reserve(layer.contours.size());
-			for (const ScopeContour& contour : layer.contours) {
-				if (contour.pts.size() >= 2) {
-					set.contours.push_back(contour.pts);
-				}
-			}
-			if (set.contours.empty()) {
-				continue;
-			}
-			ids.push_back(layer.id);
-			sets.push_back(std::move(set));
-		}
-		m_xyScope->setLayers(ids, sets);
-	}
 }
 
 void rigAudio::publishTempo() {
@@ -1406,162 +1271,11 @@ void rigAudio::setTestTone(bool on) {
 	} else {
 		m_mixer.removeSynth(m_testTone);
 		m_testTone.reset();
-		if (m_scopeRoute != ScopeRoute::Main && (m_testStartedMixer || m_scopeStartedMixer)) {
+		if (m_testStartedMixer) {
 			m_mixer.stop();
 			m_testStartedMixer = false;
-			m_scopeStartedMixer = false;
 		}
 	}
-}
-
-void rigAudio::setScopeTestCircle(bool on) {
-	if (on == m_scopeCal) {
-		return;
-	}
-	m_scopeCal = on;
-	setScopeOutputCalibrating(on);
-	if (on) {
-		if (!m_xyScope) {
-			m_calStartedScope = true;
-			setXyScope(true);
-			if (!m_xyScope) {
-				m_scopeCal = false;
-				m_calStartedScope = false;
-				setScopeOutputCalibrating(false);
-			}
-		}
-		if (m_xyScope) {
-			m_xyScope->setLayers({"cal"}, {scopeTestCircleSet()});
-		}
-		return;
-	}
-	if (m_calStartedScope) {
-		m_calStartedScope = false;
-		setXyScope(false);
-	}
-}
-
-void rigAudio::setXyScope(bool on) {
-	if (!on) {
-		m_scopeCal = false;
-		m_calStartedScope = false;
-		setScopeOutputCalibrating(false);
-	}
-	if (on == (m_xyScope != nullptr)) {
-		m_playbackPrefs.scope = m_xyScope != nullptr;
-		setScopeOutputEnabled(m_xyScope != nullptr);
-		return;
-	}
-	if (on) {
-		auto scope = std::make_shared<audio::XyScopeSynth>();
-		scope->setTraceHz(m_scopeHz);
-		scope->setGain(m_scopeGain);
-		m_xyScope = scope;
-		if (!routeXyScope()) {
-			m_mixer.removeSynth(m_xyScope);
-			m_scopeOut.removeSynth(m_xyScope);
-			m_scopeOut.stop();
-			m_xyScope.reset();
-			m_scopeRoute = ScopeRoute::Off;
-		}
-	} else {
-		m_mixer.removeSynth(m_xyScope);
-		m_scopeOut.removeSynth(m_xyScope);
-		m_scopeOut.stop();
-		m_xyScope.reset();
-		m_scopeRoute = ScopeRoute::Off;
-		if (!m_testTone && m_scopeStartedMixer) {
-			m_mixer.stop();
-			m_scopeStartedMixer = false;
-		}
-	}
-	m_playbackPrefs.scope = m_xyScope != nullptr;
-	setScopeOutputEnabled(m_xyScope != nullptr);
-	applyScopeTap();
-}
-
-std::string rigAudio::xyScopeDeviceName() const {
-	if (!m_xyScope || m_scopeRoute == ScopeRoute::Off) {
-		return {};
-	}
-	return (m_scopeRoute == ScopeRoute::Own ? m_scopeOut : m_mixer).deviceName();
-}
-
-std::string rigAudio::xyScopeDeviceError() const {
-	if (!m_xyScope) {
-		return {};
-	}
-	const bool own = m_scopeRoute == ScopeRoute::Own ||
-					 (m_scopeRoute == ScopeRoute::Off && !scopeSharesPlayback());
-	const audio::Mixer& device = own ? m_scopeOut : m_mixer;
-	if (m_scopeRoute != ScopeRoute::Off && device.running()) {
-		return {};
-	}
-	const std::string err = device.lastError();
-	return err.empty() ? std::string("playback device did not open") : err;
-}
-
-audio::XyScopeSynth* rigAudio::xyScope() {
-	return m_xyScope.get();
-}
-
-const audio::XyScopeSynth* rigAudio::xyScope() const {
-	return m_xyScope.get();
-}
-
-void rigAudio::setXyScopeTraceHz(float hz) {
-	const float sr = m_xyScope ? m_xyScope->sampleRate() : 48000.f;
-	m_scopeHz =
-		std::clamp(hz, audio::XyScopeSynth::kMinTraceHz, audio::XyScopeSynth::maxTraceHzFor(sr));
-	if (m_xyScope) {
-		m_xyScope->setTraceHz(m_scopeHz);
-	}
-}
-
-void rigAudio::setXyScopeGain(float gain) {
-	m_scopeGain = std::clamp(gain, 0.f, 1.f);
-	if (m_xyScope) {
-		m_xyScope->setGain(m_scopeGain);
-	}
-}
-
-audio::Mixer& rigAudio::xyScopeMixer() {
-	return m_scopeRoute == ScopeRoute::Own ? m_scopeOut : m_mixer;
-}
-
-const audio::Mixer& rigAudio::xyScopeMixer() const {
-	return m_scopeRoute == ScopeRoute::Own ? m_scopeOut : m_mixer;
-}
-
-void rigAudio::applyScopeTap() {
-	m_mixer.setOutputTap(false);
-	m_scopeOut.setOutputTap(false);
-	if (m_scopeTap && m_xyScope && m_scopeRoute != ScopeRoute::Off) {
-		xyScopeMixer().setOutputTap(true);
-	}
-}
-
-void rigAudio::setXyScopeTap(bool on) {
-	if (m_scopeTap == on) {
-		return;
-	}
-	m_scopeTap = on;
-	applyScopeTap();
-}
-
-void rigAudio::takeXyScopeTap(std::vector<float>& out) {
-	if (!m_scopeTap || !m_xyScope || m_scopeRoute == ScopeRoute::Off) {
-		out.clear();
-		return;
-	}
-	xyScopeMixer().takeOutputTap(out);
-}
-
-bool rigAudio::xyScopeTapOverflow() const {
-	if (!m_scopeTap || !m_xyScope || m_scopeRoute == ScopeRoute::Off) {
-		return false;
-	}
-	return xyScopeMixer().outputTapOverflow();
 }
 
 void rigAudio::setTestToneFreq(float hz) {
@@ -1587,14 +1301,12 @@ void rigAudio::setTestToneChannel(int channel) {
 
 void rigAudio::cleanup() {
 	setTestTone(false);
-	setXyScope(false);
 	if (auto* engine = getEngine()) {
 		if (auto* settings = engine->getSettingsManager()) {
 			settings->unregisterPreferences("rigAudio.capture");
 			settings->unregisterPreferences("rigAudio.playback");
 		}
 	}
-	m_scopeOut.stop();
 	m_mixer.stop();
 	m_captureEnabled = false;
 	if (m_wav.isOpen()) {

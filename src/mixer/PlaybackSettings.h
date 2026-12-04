@@ -14,8 +14,9 @@ namespace rigkit {
  *          Rate and buffer are combo indices; `sampleRateHz` / `bufferFrames`
  *          map them to device hints (0 = let the device pick). `scopeDevice`
  *          0 keeps the XY trace on `outputDevice`; any other index opens that
- *          card on its own. Bit depth is not a setting - the Mixer renders
- *          32-bit float and miniaudio converts to whatever the device wants.
+ *          card on its own (**rigScope** leaf reads these fields). Bit depth
+ *          is not a setting - the Mixer renders 32-bit float and miniaudio
+ *          converts to whatever the device wants.
  */
 struct PlaybackSettings {
 	int outputDevice = 0; ///< Index into outputNames; 0 = system default playback.

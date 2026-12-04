@@ -33,8 +33,6 @@ add_library(${PACK_NAME} STATIC
 	src/mixer/ISynth.h
 	src/mixer/GainEnv.h
 	src/mixer/TestTone.h
-	src/mixer/XyScope.cpp
-	src/mixer/XyScope.h
 	src/mixer/PlaybackSettings.h
 	src/fx/ISendFx.h
 	src/fx/SendFx.cpp

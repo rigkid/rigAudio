@@ -15,7 +15,6 @@
 
 namespace rigkit {
 namespace audio {
-class XyScopeSynth;
 class AudioAnalyzer;
 } // namespace audio
 } // namespace rigkit
@@ -47,6 +46,7 @@ namespace rigkit {
  * (`ISendFx`: pass / schroeder / bitcrush). Idle until `mixer().start()`.
  * Device sample rate, buffer size, and anti-alias resampling are user
  * preferences (`rigAudio.playback`, Preferences > Audio > Playback).
+ * XY oscilloscope (`XyScopeSynth` + layer bag) is the **rigScope** leaf.
  *
  * Beat: `beat()` is a polled musical clock. When the scene has a
  * `CMusicTransport` entity that POD stays the authority - `update` advances it
@@ -100,7 +100,7 @@ class rigAudio : public IPack {
 	/**
 	 * @brief Card the XY beam plays on (`scopeDevice` in playback prefs).
 	 * @details 0 = same as the main output. Any other index is that playback
-	 * device. Routes a live scope immediately.
+	 * device. Notifies **rigScope** when that leaf is registered.
 	 */
 	void setScopeDevice(int index);
 	int scopeDevice() const { return m_playbackPrefs.scopeDevice; }
@@ -114,13 +114,21 @@ class rigAudio : public IPack {
 
 	/** @brief Playback mixer (synths, sample voices, send fx). Idle until started. */
 	audio::Mixer& mixer() { return m_mixer; }
+	const audio::Mixer& mixer() const { return m_mixer; }
+
+	/**
+	 * @brief miniaudio context for device ids (null when none).
+	 * @details **rigScope** uses this with `playbackDeviceId` for a second card.
+	 */
+	void* playbackContext();
+	/** @brief Device id for a playback combo index; null is the system default. */
+	const void* playbackDeviceId(int comboIndex) const;
 
 	/**
 	 * @brief Pipeline test tone (Pure Data-style "Test Audio").
 	 * @details On: starts the playback Mixer when idle and registers a sine
 	 * synth. Off: removes it and stops the Mixer again if the test started it and
-	 * the XY scope is not on that device.
-	 * Apps put the controls in Preferences (see KidVJ's "Audio Test" page).
+	 * **rigScope** is not holding that device.
 	 */
 	void setTestTone(bool on);
 	bool testTone() const { return m_testTone != nullptr; }
@@ -131,53 +139,6 @@ class rigAudio : public IPack {
 	/** @brief Speaker routing: 0 = both, 1 = left, 2 = right. */
 	void setTestToneChannel(int channel);
 	int testToneChannel() const { return m_testChannel; }
-
-	/**
-	 * @brief XY oscilloscope trace (left = X, right = Y).
-	 * @details On: registers `XyScopeSynth` on the playback Mixer, or on a
-	 * second device when Scope Device (Preferences > Audio > Playback) names
-	 * another card. Off: removes it, and stops a device this opened when
-	 * nothing else is using that device. While on, Update copies published
-	 * scope layers (`publishScopeLayer`) into the trace. Screen cast is a
-	 * pixel receiver; this is stereo playback. Preferences > Audio > Playback
-	 * > XY Scope calls this.
-	 */
-	void setXyScope(bool on);
-	bool xyScopeOn() const { return m_xyScope != nullptr; }
-	/** @brief Live synth, or null while off. */
-	audio::XyScopeSynth* xyScope();
-	const audio::XyScopeSynth* xyScope() const;
-	/** @brief Name of the card the trace opened, empty while off or failed. */
-	std::string xyScopeDeviceName() const;
-	/** @brief Why the scope card failed to open, empty while it is playing. */
-	std::string xyScopeDeviceError() const;
-	/**
-	 * @brief How many times a second the figure completes.
-	 * @details 5 Hz up to the sound card (2000 Hz at 96 kHz, 1000 Hz at 48 kHz).
-	 * Match one pass to the scope timebase so the figure fills the screen.
-	 */
-	void setXyScopeTraceHz(float hz);
-	float xyScopeTraceHz() const { return m_scopeHz; }
-	void setXyScopeGain(float gain);
-	float xyScopeGain() const { return m_scopeGain; }
-
-	/**
-	 * @brief Tap the post-fader scope mixer (the same stereo the tube hears).
-	 * @details Left is X, right is Y. Off when the scope is off. KidVJ casts
-	 * this stream through rigCast; WaveTape records it.
-	 */
-	void setXyScopeTap(bool on);
-	void takeXyScopeTap(std::vector<float>& out);
-	bool xyScopeTapOverflow() const;
-
-	/**
-	 * @brief Full-scale circle on the XY scope, for lining up X and Y.
-	 * @details Same role as the test tone. On replaces the trace with a circle
-	 * and opens the scope when it was off. Off restores published layers, and
-	 * closes the scope when this call was what opened it.
-	 */
-	void setScopeTestCircle(bool on);
-	bool scopeTestCircle() const { return m_scopeCal; }
 
 	/** @brief Polled beat clock; follows the scene `CMusicTransport` when present. */
 	audio::BeatClock& beat() { return m_beat; }
@@ -259,23 +220,12 @@ class rigAudio : public IPack {
 	void enumerateInputs();
 	void applyPrefs();
 	void applyPlayback();
-	/** @brief Device id for a playback combo index; null is the system default. */
-	const void* playbackDeviceId(int comboIndex) const;
-	/** @brief True when the scope trace belongs on the main playback device. */
-	bool scopeSharesPlayback() const;
-	/** @brief Move the live scope synth onto the card Scope Device names. */
-	bool routeXyScope();
-	void applyScopeTap();
-	audio::Mixer& xyScopeMixer();
-	const audio::Mixer& xyScopeMixer() const;
 	void driveBeat(float deltaTime);
 	void publishTempo();
 	void drainRecord();
 	void drainMonitor();
 
 	audio::Mixer m_mixer;
-	/// Second card for the XY trace. Idle while the scope shares `m_mixer`.
-	audio::Mixer m_scopeOut;
 	audio::BeatClock m_beat;
 	std::unique_ptr<Capture> m_cap;
 	audio::WavStream m_wav;			   ///< Take file; written only on the UI thread.
@@ -317,18 +267,6 @@ class rigAudio : public IPack {
 	float m_testFreq = 440.f;
 	float m_testLevel = 0.25f;
 	int m_testChannel = 0;
-
-	/// XY scope trace. On `m_mixer` or `m_scopeOut`, following Scope Device.
-	std::shared_ptr<audio::XyScopeSynth> m_xyScope;
-	enum class ScopeRoute { Off, Main, Own };
-	ScopeRoute m_scopeRoute = ScopeRoute::Off;
-	bool m_scopeStartedMixer = false;
-	float m_scopeHz = 60.f;
-	float m_scopeGain = 0.85f;
-	bool m_scopeCal = false;
-	/// Scope was off until the test circle opened it, so turning the circle off closes it.
-	bool m_calStartedScope = false;
-	bool m_scopeTap = false;
 
 	/// Slow auto-gain reference: tracks the loudest recent RMS, decays slowly,
 	/// floored so room noise does not get amplified into a full-scale signal.

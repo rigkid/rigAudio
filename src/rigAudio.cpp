@@ -86,7 +86,7 @@ struct rigAudio::Capture {
 	ma_device cvDevice{};
 	bool cvInit = false;
 	mutable std::mutex cvMtx;
-	double cvSum[rig::node::CvBusValues::kMaxChannels]{};
+	double cvSum[rig::audio::CvBusValues::kMaxChannels]{};
 	uint64_t cvFrames = 0;
 	int cvChannels = 0;
 };
@@ -174,7 +174,7 @@ void cvDataCallback(ma_device* dev, void* /*output*/, const void* input, ma_uint
 	}
 	const ma_uint32 stride = std::max<ma_uint32>(1, dev->capture.channels);
 	const int channels =
-		std::min<int>(static_cast<int>(stride), rig::node::CvBusValues::kMaxChannels);
+		std::min<int>(static_cast<int>(stride), rig::audio::CvBusValues::kMaxChannels);
 	std::lock_guard<std::mutex> lock(cap->cvMtx);
 	for (ma_uint32 f = 0; f < frameCount; ++f) {
 		for (int c = 0; c < channels; ++c) {
@@ -228,9 +228,12 @@ void copyRingWindow(const rigAudio::Capture& cap, float out[2][kFftN]) {
 
 rigAudio::rigAudio() : IPack("rigAudio") {}
 
-rigAudio::~rigAudio() = default;
+rigAudio::~rigAudio() {
+	rig::audio::bindAudioLiveBus(nullptr);
+}
 
 bool rigAudio::init() {
+	rig::audio::bindAudioLiveBus(&m_liveBus);
 	m_cap = std::make_unique<Capture>();
 #ifdef _WIN32
 	ma_backend backends[] = {ma_backend_wasapi};
@@ -733,7 +736,7 @@ void rigAudio::update(float deltaTime) {
 	}
 	drainRecord();
 	drainMonitor();
-	rig::node::AudioBusValues bus;
+	rig::audio::AudioBusValues bus;
 	if (m_running && m_cap) {
 		double sumTotal = 0.0, sumBass = 0.0, sumMid = 0.0, sumTreble = 0.0, peak = 0.0;
 		uint64_t frames = 0;
@@ -803,7 +806,7 @@ void rigAudio::update(float deltaTime) {
 		bus.treble = m_pubTreble;
 		bus.peak = m_pubPeak;
 
-		rig::node::AudioSpectrum spec;
+		rig::audio::AudioSpectrum spec;
 		spec.active = true;
 		spec.channels = 2;
 		float window[2][kFftN];
@@ -825,12 +828,12 @@ void rigAudio::update(float deltaTime) {
 		const float invFft = 1.f / m_refFft;
 		const float waveGain = g / std::max(m_refLevel, 0.008f);
 		for (int ch = 0; ch < 2; ++ch) {
-			for (int i = 0; i < rig::node::AudioSpectrum::kWave; ++i) {
-				const int src = i * kFftN / rig::node::AudioSpectrum::kWave;
+			for (int i = 0; i < rig::audio::AudioSpectrum::kWave; ++i) {
+				const int src = i * kFftN / rig::audio::AudioSpectrum::kWave;
 				spec.wave[ch][i] = 0.5f + 0.5f * std::clamp(window[ch][src] * waveGain, -1.f, 1.f);
 			}
-			for (int i = 0; i < rig::node::AudioSpectrum::kFft; ++i) {
-				const int src = i * kFftBins / rig::node::AudioSpectrum::kFft;
+			for (int i = 0; i < rig::audio::AudioSpectrum::kFft; ++i) {
+				const int src = i * kFftBins / rig::audio::AudioSpectrum::kFft;
 				const float n = std::clamp(mag[ch][src] * invFft, 0.f, 1.f);
 				spec.fft[ch][i] = std::log(1.f + 8.f * n) / std::log(9.f);
 			}
@@ -889,9 +892,9 @@ void rigAudio::update(float deltaTime) {
 		m_featBpm = feat.bpm;
 		m_featBeatConf = feat.beatConf;
 		m_featBeat = feat.beat;
-		rig::node::setAudioSpectrum(spec);
+		rig::audio::setAudioSpectrum(spec);
 	} else {
-		rig::node::setAudioSpectrum({});
+		rig::audio::setAudioSpectrum({});
 		m_featLocked = false;
 		m_featBpm = 0.f;
 		m_featBeatConf = 0.f;
@@ -900,18 +903,18 @@ void rigAudio::update(float deltaTime) {
 			m_analyzer->reset();
 		}
 	}
-	rig::node::setAudioBus(bus);
+	rig::audio::setAudioBus(bus);
 
 	// CV: per-channel block means -> normalized -1..1 (interface full scale,
 	// ±10V on an ES-8/9). Held at the last value when the UI outpaces audio.
-	rig::node::CvBusValues cv;
+	rig::audio::CvBusValues cv;
 	if (m_cvRunning && m_cap) {
-		double sums[rig::node::CvBusValues::kMaxChannels];
+		double sums[rig::audio::CvBusValues::kMaxChannels];
 		uint64_t frames = 0;
 		int channels = 0;
 		{
 			std::lock_guard<std::mutex> lock(m_cap->cvMtx);
-			for (int c = 0; c < rig::node::CvBusValues::kMaxChannels; ++c) {
+			for (int c = 0; c < rig::audio::CvBusValues::kMaxChannels; ++c) {
 				sums[c] = m_cap->cvSum[c];
 				m_cap->cvSum[c] = 0.0;
 			}
@@ -931,14 +934,14 @@ void rigAudio::update(float deltaTime) {
 			cv.value[c] = m_cvLast[c];
 		}
 	}
-	rig::node::setCvBus(cv);
+	rig::audio::setCvBus(cv);
 
 	driveBeat(deltaTime);
 	publishTempo();
 }
 
 void rigAudio::publishTempo() {
-	rig::node::TempoBusValues tempo;
+	rig::audio::AudioTempoSnapshot tempo;
 	tempo.bpm = m_beat.bpm();
 	tempo.beatsPerBar = static_cast<float>(std::max(1, m_beat.beatsPerBar()));
 	tempo.beat = m_beat.positionBeats();
@@ -953,7 +956,7 @@ void rigAudio::publishTempo() {
 		m_beat.start();
 		m_beat.syncTo(m_featBeat, m_featBpm, true);
 	}
-	rig::node::setTempoBus(tempo);
+	rig::audio::setAudioTempo(tempo);
 }
 
 void rigAudio::driveBeat(float deltaTime) {
@@ -1323,9 +1326,8 @@ void rigAudio::cleanup() {
 		ma_context_uninit(&m_cap->ctx);
 		m_cap->ctxInit = false;
 	}
-	rig::node::setAudioBus({});
-	rig::node::setAudioSpectrum({});
-	rig::node::setCvBus({});
+	rig::audio::bindAudioLiveBus(nullptr);
+	m_liveBus.clear();
 	m_cap.reset();
 }
 

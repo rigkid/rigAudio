@@ -6,6 +6,7 @@
 
 #include "core/pack/IPack.h"
 
+#include "AudioBus.h"
 #include "beat/BeatClock.h"
 #include "capture/CaptureSettings.h"
 #include "file/AudioWriter.h"
@@ -35,8 +36,9 @@ namespace rigkit {
  * are analyzed in 512-sample hops: spectral features (centroid / spread / rolloff /
  * flatness / flux / onset / pitch / chroma) and a predominant-local-pulse beat
  * track (tempo, phase, confidence).
- * Those publish to the node `AudioBus` (`mod.audio` / `mod.note` scalars + ISF
- * `audio` / `audioFFT` images). Detected tempo fills `TempoBus` when no
+ * Those publish to this pack's `AudioLiveBus` (`AudioBus.h`, `rigAudioBus` target):
+ * `mod.audio` / `mod.note` scalars + ISF `audio` / `audioFFT` images. The beat
+ * clock publishes `AudioTempoSnapshot`; detected tempo drives it when no
  * transport is playing so `mod.beat` can lock and fire early (`ahead` / `predict`).
  * `startRecord` / `takeRecord` streams capture to a WAV (apps pick the path;
  * the "Record Format" preference picks 16 / 24-bit PCM or 32-bit float).
@@ -82,7 +84,7 @@ class rigAudio : public IPack {
 	 * @details A second, independent capture device selected by the `CV Device`
 	 * preference. Every frame `update` publishes each channel's DC level
 	 * (block mean, normalized -1..1 where full scale = the interface's ±10V) to
-	 * the node `CvBus`; `mod.cv` nodes read it per channel. Runs alongside the
+	 * the audio `CvBusValues` slot; `mod.cv` nodes read it per channel. Runs alongside the
 	 * mic/loopback analysis capture so audio-reactive visuals keep working.
 	 */
 	bool cvCapturing() const { return m_cvRunning; }
@@ -225,6 +227,7 @@ class rigAudio : public IPack {
 	void drainRecord();
 	void drainMonitor();
 
+	rig::audio::AudioLiveBus m_liveBus; ///< Bound in init; free get/set read it.
 	audio::Mixer m_mixer;
 	audio::BeatClock m_beat;
 	std::unique_ptr<Capture> m_cap;

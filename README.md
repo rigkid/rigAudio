@@ -10,8 +10,17 @@ optional per app: capture analysis, a playback mixer, and a polled beat clock.
 Opens the default microphone or, on Windows, a WASAPI loopback of whatever the
 machine is playing. The audio thread runs cheap one-pole band splits (~200 Hz /
 ~2 kHz); every Update the pack publishes normalized 0..1 `level` / `bass` /
-`mid` / `treble` / `peak` to the node `AudioBus`, where `mod.audio` nodes read
-them to modulate anything. Slow auto-gain keeps quiet and loud material both in
+`mid` / `treble` / `peak` to the `AudioBus` (`src/AudioBus.h`), where
+**rigNode** `mod.audio` nodes read them to modulate anything. The bus also
+carries the ISF `audio` / `audioFFT` spectrum, CV levels (`mod.cv`), and the
+beat clock tempo (`AudioTempoSnapshot`, read by `mod.beat` when the host has
+not published an active node `TempoBusValues`). It lives on a pack-owned
+`AudioLiveBus` while rigAudio is registered. The same TU builds as leaf target
+**rigAudioBus** (no miniaudio): readers that only need bus values link that
+instead of the full pack and test `RIGKIT_HAS_RIGAUDIOBUS`. A reader pack
+`include`s `AudioBus.cmake` to define only that target; the full `rigAudio`
+library (and `audio_features_smoke`) is `EXCLUDE_FROM_ALL`, so miniaudio
+compiles only when something links `rigAudio`. Slow auto-gain keeps quiet and loud material both in
 range. `startRecord` / `takeRecord` streams capture to a WAV - the **Record
 Format** preference picks how samples are stored: 16-bit PCM (default), 24-bit
 PCM, or 32-bit float (lossless capture, twice the disk of 16-bit). No time
@@ -111,7 +120,7 @@ packs->registerPack<rigkit::rigAudio>();
 // after initAll / setupAll:
 auto audio = packs->getPack<rigkit::rigAudio>();
 
-// Capture meters (also on the node AudioBus for mod.audio):
+// Capture meters (also on the AudioBus for mod.audio):
 float level = audio->level(); // bass() / mid() / treble() / peak()
 
 // Playback:
@@ -138,8 +147,9 @@ audio->beat().start();
 if (audio->beat().beatThisFrame()) { /* trigger something */ }
 ```
 
-Depends on **rigNodeComponent** (the `AudioBus`) and **rigComponent**
-(`CMusicTransport` / `CMusicClock` PODs). Example:
+Depends on **rigComponent**, **rigMusicComponent** (`CMusicTransport` /
+`CMusicClock` PODs), and **rigProject**. No dependency on **rigNode** - rigNode
+reads the `rigAudioBus` leaf instead. Example:
 [`examples/audio`](examples/audio/) - beat-clock plucks through the Mixer,
 five live meter bars.
 

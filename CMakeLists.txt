@@ -1,7 +1,10 @@
 file(READ "${CMAKE_CURRENT_LIST_DIR}/pack.json" PACK_JSON)
 string(JSON PACK_NAME GET "${PACK_JSON}" name)
 
-foreach(_dep IN ITEMS rigNode rigComponent rigMusicComponent rigProject)
+# Leaf bus target first, so it stays dependency-free.
+include("${CMAKE_CURRENT_LIST_DIR}/AudioBus.cmake")
+
+foreach(_dep IN ITEMS rigComponent rigMusicComponent rigProject)
 	if(NOT TARGET ${_dep})
 		if(DEFINED RIGKIT_ROOT AND NOT RIGKIT_ROOT STREQUAL "")
 			set(_dep_dir "${RIGKIT_ROOT}/packs/${_dep}")
@@ -16,7 +19,10 @@ foreach(_dep IN ITEMS rigNode rigComponent rigMusicComponent rigProject)
 	endif()
 endforeach()
 
-add_library(${PACK_NAME} STATIC
+# EXCLUDE_FROM_ALL: a nested pack.json dep (rigNode needs this tree only for
+# AudioBus.cmake) configures the pack without compiling miniaudio. Anything
+# that links rigAudio (apps listing it, rigScope, ...) still builds it.
+add_library(${PACK_NAME} STATIC EXCLUDE_FROM_ALL
 	src/rigAudio.cpp
 	src/rigAudio.h
 	src/MiniAudioImpl.c
@@ -59,13 +65,14 @@ add_library(${PACK_NAME} STATIC
 	src/MusicSerializers.cpp
 	src/MusicSerializers.h
 )
-target_link_libraries(${PACK_NAME} PUBLIC rigkit rigNode rigComponent rigMusicComponent)
+target_link_libraries(${PACK_NAME} PUBLIC rigkit rigAudioBus rigComponent rigMusicComponent)
 if(TARGET rigProject)
 	target_link_libraries(${PACK_NAME} PUBLIC rigProject)
 endif()
 target_include_directories(${PACK_NAME} PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>
 )
+target_compile_definitions(${PACK_NAME} PUBLIC RIGKIT_HAS_RIGAUDIO=1)
 target_include_directories(${PACK_NAME} PRIVATE
 	"${CMAKE_CURRENT_LIST_DIR}/third_party/miniaudio"
 )
@@ -73,8 +80,10 @@ if(UNIX AND NOT APPLE)
 	target_link_libraries(${PACK_NAME} PRIVATE pthread dl m)
 endif()
 
+# Out of `all` for the same reason: cmake --build <dir> --target audio_features_smoke
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/tools/audio_features_smoke.cpp")
-	add_executable(audio_features_smoke "${CMAKE_CURRENT_LIST_DIR}/tools/audio_features_smoke.cpp")
+	add_executable(audio_features_smoke EXCLUDE_FROM_ALL
+		"${CMAKE_CURRENT_LIST_DIR}/tools/audio_features_smoke.cpp")
 	target_link_libraries(audio_features_smoke PRIVATE ${PACK_NAME})
 endif()
 

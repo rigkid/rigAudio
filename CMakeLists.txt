@@ -4,7 +4,7 @@ string(JSON PACK_NAME GET "${PACK_JSON}" name)
 # Leaf bus target first, so it stays dependency-free.
 include("${CMAKE_CURRENT_LIST_DIR}/AudioBus.cmake")
 
-foreach(_dep IN ITEMS rigComponent rigMusicComponent rigProject)
+foreach(_dep IN ITEMS rigComponent rigMusicComponent)
 	if(NOT TARGET ${_dep})
 		if(DEFINED RIGKIT_ROOT AND NOT RIGKIT_ROOT STREQUAL "")
 			set(_dep_dir "${RIGKIT_ROOT}/packs/${_dep}")
@@ -66,9 +66,6 @@ add_library(${PACK_NAME} STATIC EXCLUDE_FROM_ALL
 	src/MusicSerializers.h
 )
 target_link_libraries(${PACK_NAME} PUBLIC rigkit rigAudioBus rigComponent rigMusicComponent)
-if(TARGET rigProject)
-	target_link_libraries(${PACK_NAME} PUBLIC rigProject)
-endif()
 target_include_directories(${PACK_NAME} PUBLIC
 	$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>
 )

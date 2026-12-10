@@ -22,8 +22,6 @@
 #include "MusicSerializers.h"
 #include "analysis/AudioFeatures.h"
 #include "miniaudio.h"
-#include "rigProject.h"
-
 namespace rigkit {
 
 struct rigAudio::Capture {
@@ -250,11 +248,11 @@ bool rigAudio::init() {
 }
 
 void rigAudio::setup() {
-	if (auto* doc = getPack<rigProject>("rigProject")) {
-		music::registerProjectSerializers(doc->serializer().registry());
-		spdlog::info("[rigAudio] filed music .rig codecs");
-	} else {
-		spdlog::warn("[rigAudio] rigProject not loaded - music .rig codecs skipped");
+	if (auto* engine = getEngine()) {
+		if (auto* ecs = engine->getECSManager()) {
+			music::registerProjectSerializers(ecs->serializers());
+			spdlog::info("[rigAudio] filed music .rig codecs");
+		}
 	}
 	m_prefs.onRescan = [this] { refreshDevices(); };
 	if (auto* engine = getEngine()) {

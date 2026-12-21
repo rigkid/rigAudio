@@ -165,6 +165,13 @@ class Mixer {
 	 * null when the id is unknown.
 	 */
 	ISendFx* addSendFx(const std::string& id, float sendLevel = 1.f, float returnLevel = 1.f);
+	/**
+	 * @brief Append an already-built send effect (packs that own the instance).
+	 * @details Same send/return scaling as `addSendFx`. Takes ownership. Null @p fx
+	 * is ignored. Use when the effect is not in `createSendFx` (e.g. a VST leaf).
+	 */
+	ISendFx* addSendFxInstance(std::unique_ptr<ISendFx> fx, float sendLevel = 1.f,
+							   float returnLevel = 1.f);
 	void clearSendFx();
 
 	/**
@@ -172,6 +179,12 @@ class Mixer {
 	 * @details `mix` 0 keeps the dry bus; 1 replaces it with the effect output.
 	 */
 	ISendFx* addInsertFx(const std::string& id, float mix = 0.f);
+	/**
+	 * @brief Append an already-built master insert (packs that own the instance).
+	 * @details Same wet/dry `mix` as `addInsertFx`. Takes ownership. Null @p fx is
+	 * ignored.
+	 */
+	ISendFx* addInsertFxInstance(std::unique_ptr<ISendFx> fx, float mix = 0.f);
 	void setInsertMix(int index, float mix);
 	float insertMix(int index) const;
 	ISendFx* insertFx(int index);

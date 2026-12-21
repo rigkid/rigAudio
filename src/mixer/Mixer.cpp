@@ -757,6 +757,14 @@ ISendFx* Mixer::addSendFx(const std::string& id, float sendLevel, float returnLe
 		spdlog::warn("[rigAudio] unknown send fx '{}'", id);
 		return nullptr;
 	}
+	return addSendFxInstance(std::move(fx), sendLevel, returnLevel);
+}
+
+ISendFx* Mixer::addSendFxInstance(std::unique_ptr<ISendFx> fx, float sendLevel,
+								  float returnLevel) {
+	if (!fx) {
+		return nullptr;
+	}
 	std::lock_guard<std::mutex> lock(m_impl->mtx);
 	if (m_impl->deviceInit) {
 		fx->setup(m_impl->deviceRate, kMaxBlockFrames);
@@ -774,6 +782,13 @@ ISendFx* Mixer::addInsertFx(const std::string& id, float mix) {
 	auto fx = createSendFx(id);
 	if (!fx) {
 		spdlog::warn("[rigAudio] unknown insert fx '{}'", id);
+		return nullptr;
+	}
+	return addInsertFxInstance(std::move(fx), mix);
+}
+
+ISendFx* Mixer::addInsertFxInstance(std::unique_ptr<ISendFx> fx, float mix) {
+	if (!fx) {
 		return nullptr;
 	}
 	std::lock_guard<std::mutex> lock(m_impl->mtx);

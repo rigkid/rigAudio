@@ -2,7 +2,7 @@
 
 /**
  * @file
- * @brief Register `rig.music.*` codecs on a document serializer registry.
+ * @brief Register @c rig.music\.* codecs on a document serializer registry.
  */
 
 namespace rigkit {

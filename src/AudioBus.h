@@ -12,7 +12,7 @@
  * **rigNode** `NodeLiveBus`. Not Mixer `ISendFx` and not **rigScope** XY layers.
  */
 
-namespace rig {
+namespace rigkit {
 namespace audio {
 
 /**
@@ -155,4 +155,4 @@ CvBusValues getCvBus();
 AudioTempoSnapshot getAudioTempo();
 
 } // namespace audio
-} // namespace rig
+} // namespace rigkit

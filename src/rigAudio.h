@@ -227,7 +227,7 @@ class rigAudio : public IPack {
 	void drainRecord();
 	void drainMonitor();
 
-	rig::audio::AudioLiveBus m_liveBus; ///< Bound in init; free get/set read it.
+	rigkit::audio::AudioLiveBus m_liveBus; ///< Bound in init; free get/set read it.
 	audio::Mixer m_mixer;
 	audio::BeatClock m_beat;
 	std::unique_ptr<Capture> m_cap;

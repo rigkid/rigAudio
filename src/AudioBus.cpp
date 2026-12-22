@@ -1,6 +1,6 @@
 #include "AudioBus.h"
 
-namespace rig {
+namespace rigkit {
 namespace audio {
 namespace {
 
@@ -54,4 +54,4 @@ AudioTempoSnapshot getAudioTempo() {
 }
 
 } // namespace audio
-} // namespace rig
+} // namespace rigkit
